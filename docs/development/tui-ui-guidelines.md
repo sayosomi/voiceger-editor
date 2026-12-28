@@ -158,6 +158,8 @@ Progress updates must not overwrite a Status message that explains why a user ac
 
 Completion, failure, and cancellation may replace the transient Status with the operation outcome while clearing the background indicator.
 
+When two operations finish in the same screen update, show both outcomes in Status. Put errors first, followed by warnings and then ordinary messages. Use the highest severity for the combined Status.
+
 Exact Status wording and feature-specific progress semantics belong with the feature or operation owner rather than in this document.
 
 ## Reversible state

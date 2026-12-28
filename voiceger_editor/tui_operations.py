@@ -52,6 +52,7 @@ from .tui_operation_workers import (
 from .tui_operation_conflicts import TuiOperationConflictPolicy
 from .tui_operation_playback import TuiPlaybackOwner
 from .tui_operation_status import (
+    combine_concurrent_outcomes,
     generation_candidate_status,
     generation_done_status,
     generation_error_status,
@@ -801,6 +802,7 @@ class TuiOperations:
         batch: CaptionBatch | None = None,
     ) -> tuple[OperationEffect, ...]:
         effects: list[OperationEffect] = []
+        concurrent_save = self._save is not None and self.generation_slot_busy
 
         def caption_label(item_id: str | None) -> str | None:
             if batch is None or item_id is None:
@@ -815,6 +817,8 @@ class TuiOperations:
             try:
                 event = self.events.get_nowait()
             except queue.Empty:
+                if concurrent_save:
+                    return combine_concurrent_outcomes(effects)
                 return tuple(effects)
 
             if self._consume_preview_event(event, effects):

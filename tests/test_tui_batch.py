@@ -621,6 +621,45 @@ from voiceger_editor.tui_status import StatusKind, warning_status
 from tests.tui_app_test_support import TuiAppTestCase, FakeScreen, FakeSession as AppFakeSession, candidate, focus_candidate, mixed_query
 
 class TuiBatchIntegrationTests(TuiAppTestCase):
+    def test_same_poll_save_error_stays_visible_in_both_completion_orders(self):
+        for save_first in (True, False):
+            with self.subTest(save_first=save_first):
+                app = self.make_app(query=mixed_query(), candidates=(candidate(18),))
+                app.session.accept_error = OSError("disk full")
+                other = CaptionBatchItem(AppFakeSession(query=mixed_query()))
+                app._batch.batch.add_item(other)
+                ops = app._operations
+                ops.play_take = Mock(return_value=())
+                release = Event()
+                self.addCleanup(ops.join_worker)
+                self.addCleanup(release.set)
+
+                def generate():
+                    if not release.wait(timeout=5):
+                        raise RuntimeError("generation was not released")
+                    yield candidate(1)
+
+                other.session.generate_takes = generate
+                ops.start_generation(
+                    other.session, item_id=other.item_id, take_count=1,
+                    navigation_revision=app._navigation.revision,
+                )
+                focus_candidate(app, 18)
+                app._handle_key("\n")
+                if save_first:
+                    ops.start_pending_worker()
+                    ops._save.worker.join(timeout=2)
+                    self.assertFalse(ops._save.worker.is_alive())
+                release.set()
+                ops.worker.join(timeout=2)
+                self.assertFalse(ops.worker.is_alive())
+                ops.join_worker()
+                app._consume_events()
+                self.assertIs(app._status.kind, StatusKind.ERROR)
+                self.assertTrue(app._status.startswith("Take 18 was not saved: disk full"))
+                self.assertIn("Caption 2 generation finished", app._status)
+                self.assertFalse(app._batch.batch.items[0].is_accepted)
+
     def test_enter_saves_take_while_another_caption_keeps_generating(self):
         app = self.make_app(query=mixed_query())
         generating = app._batch.batch.items[0]
