@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-from typing import Any, Iterator
+from types import MappingProxyType
+from typing import Any, Iterator, Mapping
 
 from .mixed_language import build_mixed_audio_query, japanese_dictionary_pitch_options
 from .output import SavedOutput
@@ -14,6 +15,9 @@ from .synthesis import synthesize_audio_query
 from .takes import TakeBatch, TakeCandidate
 from .voiceger_adapter import VoicegerAdapter
 from .voicevox_api_models import AudioQuery
+
+
+EnglishWordGroups = tuple[tuple[str, tuple[str, ...]], ...]
 
 
 def _validate_caption(caption: str) -> None:
@@ -87,6 +91,7 @@ class UtteranceSession:
         self._adapter = adapter
         self._caption = caption
         self._query: AudioQuery | None = None
+        self._prepared_english_groups: dict[str, EnglishWordGroups] = {}
         self._pure_japanese_utterance_text = None
         if query is not None:
             owned_query = deepcopy(query)
@@ -248,17 +253,33 @@ class UtteranceSession:
             actual_pure_japanese_text = None
 
         self.discard_takes()
+        self._prepared_english_groups = {}
         self._query = replacement
         self._pure_japanese_utterance_text = actual_pure_japanese_text
         self._utterance_manually_edited = True
 
-    def prepare_from_caption(self) -> None:
+    @property
+    def prepared_english_groups(self) -> Mapping[str, EnglishWordGroups]:
+        """Word boundaries from the last preparation, outside the durable query."""
+
+        return MappingProxyType(self._prepared_english_groups)
+
+    def prepare_from_caption(self, *, retain_english_groups: bool = False) -> None:
         """Prepare and atomically install a fresh complete query from Caption."""
+
+        word_groups: dict[str, EnglishWordGroups] = {}
+
+        def grouped_phonemes(text: str) -> list[str]:
+            if text not in word_groups:
+                word_groups[text] = self._adapter.english_word_phoneme_groups(text)
+            return [phone for _, phones in word_groups[text] for phone in phones]
 
         self._adapter.ensure_japanese_dictionary_active()
         replacement_query = build_mixed_audio_query(
             self._caption,
-            english_g2p=self._adapter.english_phonemes,
+            english_g2p=(
+                grouped_phonemes if retain_english_groups else self._adapter.english_phonemes
+            ),
             output_sampling_rate=32000,
             **japanese_dictionary_pitch_options(self._adapter),
         )
@@ -270,6 +291,7 @@ class UtteranceSession:
         )
 
         self.discard_takes()
+        self._prepared_english_groups = word_groups
         self._query = replacement_query
         self._pure_japanese_utterance_text = pure_japanese_text
         self._utterance_manually_edited = False

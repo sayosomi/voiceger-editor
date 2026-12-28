@@ -961,7 +961,7 @@ class TuiOperationsTests(unittest.TestCase):
         self.operations.join_worker()
         completion = self.consume(session)
 
-        session.prepare_from_caption.assert_called_once_with()
+        session.prepare_from_caption.assert_called_once_with(retain_english_groups=True)
         self.assertFalse(self.operations.busy)
         self.assertEqual(
             completion,
@@ -1020,7 +1020,7 @@ class BatchFakeSession:
         self.generate_take_counts = []
         self.regenerate_take_counts = []
 
-    def prepare_from_caption(self):
+    def prepare_from_caption(self, *, retain_english_groups=False):
         self.prepare_calls += 1
         self.log.append((self.name, "prepare", "done", 0))
         if self.prepare_error is not None:

@@ -75,7 +75,7 @@ def make_batch_generation_work(
                     with ExitStack() as cleanup:
                         try:
                             if not item.session.is_prepared:
-                                item.session.prepare_from_caption()
+                                item.session.prepare_from_caption(retain_english_groups=True)
                             replacing_existing = item.session.has_active_batch
                             if replacing_existing:
                                 if protected:
@@ -215,7 +215,7 @@ def make_preparation_work(
     def work() -> None:
         try:
             with quiet_worker_output:
-                session.prepare_from_caption()
+                session.prepare_from_caption(retain_english_groups=True)
         except BaseException as exc:
             emit_event(
                 SessionPreparationCompletedEvent(

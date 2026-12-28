@@ -272,7 +272,7 @@ class TuiBatchItemControllerTests(unittest.TestCase):
         subject, batch, bindings, state = self.make_subject()
         first, second = batch.batch.items
         bindings.actions.editor_controller.pronunciation_rows.side_effect = (
-            lambda _query, _segments: (
+            lambda _query, _segments, *, prepared_groups: (
                 (SimpleNamespace(), SimpleNamespace(), SimpleNamespace())
                 if state["session"] is first.session
                 else (SimpleNamespace(), SimpleNamespace())

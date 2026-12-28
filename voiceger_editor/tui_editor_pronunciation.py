@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from .english_stress import (
     EnglishPhonemeEditorState,
@@ -26,6 +26,7 @@ from .query_editing import (
     replace_english_phoneme_groups,
     replace_japanese_pronunciation,
 )
+from .session import EnglishWordGroups
 from .tui_display import _display_width
 from .tui_editor_common import (
     ClearAdjustmentFeedbackIntent,
@@ -118,6 +119,8 @@ class TuiPronunciationEditorOwner(EditorOwnerBase):
         self,
         query: AudioQuery,
         segments: Sequence[tuple[str, str, int | None]],
+        *,
+        prepared_groups: Mapping[str, EnglishWordGroups] | None = None,
     ) -> tuple[PronunciationRow, ...]:
         """Build selectable phrase/word rows from current canonical query data."""
 
@@ -198,7 +201,12 @@ class TuiPronunciationEditorOwner(EditorOwnerBase):
 
             if language == "en" and model_index is not None:
                 try:
-                    grouping = self.english_grouping(query, model_index)
+                    grouping = self.english_grouping(
+                        query, model_index,
+                        prepared_groups=(
+                            prepared_groups.get(source_text) if prepared_groups else None
+                        ),
+                    )
                 except Exception as exc:
                     self.grouping_error = (
                         error_status(f"Cannot align English word pronunciation: {exc}")

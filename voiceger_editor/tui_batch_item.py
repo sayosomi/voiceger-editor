@@ -737,6 +737,7 @@ class TuiBatchItemController:
         rows = actions.editor_controller.pronunciation_rows(
             session.query,
             self.segments(session),
+            prepared_groups=getattr(session, "prepared_english_groups", None),
         )
         grouping_error = actions.editor_controller.grouping_error
         if grouping_error:

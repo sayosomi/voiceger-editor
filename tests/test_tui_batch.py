@@ -1,7 +1,7 @@
 import curses
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from voiceger_editor.caption_batch import CaptionBatch
 from voiceger_editor.tui_output_path import BeginOutputPathEditIntent
@@ -615,12 +615,49 @@ class TuiBatchControllerTests(unittest.TestCase):
         self.assertEqual(controller.handle_key("a"), (AddCaptions(),))
 
 
-from threading import Event
+from threading import Event, current_thread, main_thread
 from voiceger_editor.caption_batch import CaptionBatchItem
+from voiceger_editor.session import UtteranceSession
 from voiceger_editor.tui_status import StatusKind, warning_status
 from tests.tui_app_test_support import TuiAppTestCase, FakeScreen, FakeSession as AppFakeSession, candidate, focus_candidate, mixed_query
 
 class TuiBatchIntegrationTests(TuiAppTestCase):
+    def test_prepared_english_groups_do_not_reenter_voiceger_on_ui_thread(self):
+        app = self.make_app(query=mixed_query())
+        ops = app._operations
+        release = Event()
+
+        def generate():
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            yield candidate(1)
+
+        def analyze(text):
+            if current_thread() is main_thread():
+                raise AssertionError("UI would wait for the Voiceger synthesis lock")
+            return (("hello", ("HH", "AH0")), ("world", ("W", "ER1", "L", "D")))
+
+        with patch("voiceger_editor.session.get_style"):
+            target = UtteranceSession.from_caption(
+                adapter=app.adapter, caption="hello world", settings=app.settings,
+            )
+        app._batch.batch.add_item(CaptionBatchItem(target))
+        app.session.generate_takes = generate
+        self.addCleanup(ops.join_worker)
+        self.addCleanup(release.set)
+        app._handle_key("g")
+        app.adapter.english_word_phoneme_groups.reset_mock()
+        app.adapter.english_word_phoneme_groups.side_effect = analyze
+        app._handle_key("]")
+        ops.start_pending_worker()
+        ops._caption_work.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(app._status, "Pronunciation prepared.")
+        app._editor_controller.clear_groupings()
+        self.assertEqual(len(app._pronunciation_rows()), 2)
+        self.assertTrue(ops.generation_slot_busy)
+        app.adapter.english_word_phoneme_groups.assert_called_once_with("hello world")
+
     def test_generation_failure_does_not_move_focus_on_newly_prepared_caption(self):
         app = self.make_app(query=mixed_query())
         generating = app.session

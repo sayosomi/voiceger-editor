@@ -12,6 +12,7 @@ from .english_stress import (
     move_primary_stress,
 )
 from .query_editing import move_english_primary_stress
+from .session import EnglishWordGroups
 from .tui_editor_common import (
     ClearAdjustmentFeedbackIntent,
     EditorIntent,
@@ -76,6 +77,8 @@ class TuiEnglishEditorOwner(EditorOwnerBase):
         self,
         query: AudioQuery,
         segment_index: int,
+        *,
+        prepared_groups: EnglishWordGroups | None = None,
     ) -> EnglishGroupingCache:
         if query.voicegerSegments is None:
             raise ValueError("English word editing requires a mixed-language segment")
@@ -95,6 +98,8 @@ class TuiEnglishEditorOwner(EditorOwnerBase):
         self.grouping_cache.pop(segment_index, None)
 
         raw_groups = bound_english_groups(segment)
+        if raw_groups is None:
+            raw_groups = prepared_groups
         if raw_groups is None:
             raw_groups = self._english_word_groups(segment.text)
         groups = tuple(
