@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from voiceger_editor.compatibility import SUPPORTED_VOICEGER_REVISION
 from voiceger_editor.mixed_language import (
@@ -193,6 +194,52 @@ class VoicegerIntegrationTests(unittest.TestCase):
             len(converted.voicegerSegments[2].phonemes),
         )
         self.assert_full_synthesis_succeeds(converted)
+
+    def test_fullwidth_latin_japanese_and_mixed_override_consumption(self):
+        for caption in ("ＡＩ", "ｈｅｌｌｏ", "今日はＡＩを使うのだ", "ＡBｃ"):
+            with self.subTest(caption=caption), UtteranceSession.from_caption(
+                adapter=self.adapter, caption=caption, settings=Settings(style_id=3),
+            ) as session:
+                session.prepare_from_caption()
+                query = session.query
+                self.assertEqual(session.caption, caption)
+                self.assertEqual(session.synthesis_source_text, caption)
+                self.assertTrue(query.accent_phrases)
+                self.assertTrue(all(p.moras for p in query.accent_phrases))
+                if caption == "ＡBｃ":
+                    self.assertEqual(
+                        [(s.language, s.text) for s in query.voicegerSegments],
+                        [("ja", "Ａ"), ("en", "B"), ("ja", "ｃ")],
+                    )
+                    # The mixed adapter rejects any unconsumed JA or EN override.
+                    self.assert_full_synthesis_succeeds(query)
+                    continue
+
+                self.assertIsNone(query.voicegerSegments)
+                self.adapter._ensure_runtime()
+                runtime = self.adapter._runtime
+                japanese = runtime["japanese"]
+                synthesize = runtime["get_tts_wav"]
+                observed = []
+
+                def trace_synthesis(**kwargs):
+                    # Observe the active override inside the real synthesis call.
+                    g2p = japanese.g2p
+
+                    def trace_g2p(*args, **options):
+                        tokens = g2p(*args, **options)
+                        observed.append(tokens)
+                        return tokens
+
+                    with patch.object(japanese, "g2p", trace_g2p):
+                        yield from synthesize(**kwargs)
+
+                with patch.dict(runtime, get_tts_wav=trace_synthesis):
+                    result = self.assert_full_synthesis_succeeds(query)
+                expected = pronunciation_to_voiceger_tokens(
+                    parse_pronunciation(result["resolved_pronunciation"])
+                )
+                self.assertIn(expected, observed)
 
     def test_deterministic_japanese_english_override_consumption(self):
         for caption in ("今日はhelloと言うよ。", "Version 2なのだ"):

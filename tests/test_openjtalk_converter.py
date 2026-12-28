@@ -28,6 +28,15 @@ def node(
 
 
 class OpenJTalkConverterTests(unittest.TestCase):
+    def test_spoken_alphabet_symbol_keeps_frontend_reading_and_accent(self):
+        letter = node("エイ", acc=1, mora_size=2, string="Ａ", pos="記号")
+        letter["pos_group1"] = "アルファベット"
+        period = node("、", acc=0, mora_size=0, string="。", pos="記号")
+        value = frontend_features_to_pronunciation([letter, period])
+        self.assertEqual(value.phrases[0].morae, ("エ", "イ"))
+        self.assertEqual(value.phrases[0].accent, 1)
+        self.assertEqual(value.terminator, "。")
+
     def test_rain(self):
         features = [node("アメ", acc=1, mora_size=2)]
         self.assertEqual(

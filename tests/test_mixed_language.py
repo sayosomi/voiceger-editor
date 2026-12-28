@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from voiceger_editor.mixed_language import (
     DetectedSegment,
@@ -48,6 +48,15 @@ class MixedLanguageTests(unittest.TestCase):
 
     def test_deterministic_segmentation_reconstructs_human_matrix(self):
         cases = (
+            ("ＡＩ", (("ja", "ＡＩ"),)),
+            ("ｈｅｌｌｏ", (("ja", "ｈｅｌｌｏ"),)),
+            ("ＡＺａｚ", (("ja", "ＡＺａｚ"),)),
+            ("今日はＡＩを使うのだ", (("ja", "今日はＡＩを使うのだ"),)),
+            ("AI", (("en", "AI"),)),
+            ("hello", (("en", "hello"),)),
+            ("今日はAIを使うのだ", (("ja", "今日は"), ("en", "AI"), ("ja", "を使うのだ"))),
+            ("ＡBｃ", (("ja", "Ａ"), ("en", "B"), ("ja", "ｃ"))),
+            ("（Ａ２、B3!ｃ）", (("ja", "（Ａ２、"), ("en", "B3!"), ("ja", "ｃ）"))),
             ("３，２，１", (("ja", "３，２，１"),)),
             ("３，２，１！", (("ja", "３，２，１！"),)),
             ("３，２，１？", (("ja", "３，２，１？"),)),
@@ -82,10 +91,37 @@ class MixedLanguageTests(unittest.TestCase):
                 self.assertTrue(all(item.language in {"ja", "en"} for item in segments))
 
     def test_unsupported_scripts_and_punctuation_only_are_rejected(self):
-        for caption in ("안녕", "Привет", "hello한글", "！？。", "   "):
+        for caption in ("안녕", "Привет", "hello한글", "Ａé", "Ωｚ", "！？。", "   "):
             with self.subTest(caption=caption):
                 with self.assertRaises(ValueError):
                     detect_language_segments(caption)
+
+    def test_fullwidth_letters_reach_japanese_analysis_without_width_folding(self):
+        english = Mock(return_value=["B", "IY1"])
+        pitch_words = {"ＡＩ": object()}
+        with patch(
+            "voiceger_editor.mixed_language.text_to_pronunciation",
+            return_value=parse_pronunciation("エ'ー"),
+        ) as japanese:
+            query = build_mixed_audio_query(
+                "ＡＩ", english_g2p=english, japanese_pitch_words=pitch_words,
+            )
+            japanese.assert_called_once_with("ＡＩ", pitch_words=pitch_words)
+            english.assert_not_called()
+            self.assertIsNone(query.voicegerSegments)
+            self.assertTrue(query.accent_phrases[0].moras)
+            japanese.reset_mock()
+            mixed = build_mixed_audio_query("ＡBｃ", english_g2p=english)
+            self.assertEqual(japanese.call_args_list, [call("Ａ"), call("ｃ")])
+            english.assert_called_once_with("B")
+            self.assertEqual(
+                [(s.accentPhraseStart, s.accentPhraseCount) for s in mixed.voicegerSegments],
+                [(0, 1), (None, None), (1, 1)],
+            )
+            plan = build_mixed_synthesis_plan(mixed)
+            self.assertEqual(plan.text, "ＡBｃ")
+            self.assertEqual([text for text, _ in plan.japanese_overrides], ["Ａ", "ｃ"])
+            self.assertEqual(plan.english_overrides, (("B", ["B", "IY1"]),))
 
     def test_source_loss_or_unsupported_injected_sections_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "complete Caption"):

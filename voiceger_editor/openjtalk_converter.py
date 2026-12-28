@@ -115,7 +115,13 @@ def frontend_features_to_pronunciation(
             current = []
 
         for index, node in enumerate(features):
-            if node.get("pos") == "記号":
+            # OpenJTalk labels isolated fullwidth letters as symbols even
+            # when it supplies their reading and accent.
+            spoken_letter = (
+                node.get("pos_group1") == "アルファベット"
+                and node.get("mora_size", 0) > 0
+            )
+            if node.get("pos") == "記号" and not spoken_letter:
                 flush()
                 symbol = node.get("string")
                 punctuation = (
