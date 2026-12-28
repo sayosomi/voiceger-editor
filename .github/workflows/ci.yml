@@ -13,7 +13,8 @@ permissions:
 jobs:
   unit-tests:
     name: Unit tests
-    runs-on: ubuntu-latest
+    # setup-python provides Python 3.9 on Ubuntu 24.04 but not 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:
@@ -108,7 +109,7 @@ jobs:
 
   package:
     name: Build and clean-install smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
 
     steps:

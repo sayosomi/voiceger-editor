@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import queue
 import shutil
 import subprocess
@@ -51,6 +52,7 @@ from .tui_operation_workers import (
 from .tui_operation_conflicts import TuiOperationConflictPolicy
 from .tui_operation_playback import TuiPlaybackOwner
 from .tui_operation_status import (
+    combine_concurrent_outcomes,
     generation_candidate_status,
     generation_done_status,
     generation_error_status,
@@ -79,6 +81,13 @@ def _finish_protected_shrink(
         )
 
 
+@dataclass(frozen=True)
+class _TakeSave:
+    item_id: str
+    number: int
+    worker: Thread
+
+
 class TuiOperations:
     """Own operation state and return typed effects for app-owned actions."""
 
@@ -104,6 +113,8 @@ class TuiOperations:
         )
         self.events: queue.Queue[Any] = queue.Queue()
         self.worker: Thread | None = None
+        self._save: _TakeSave | None = None
+        self._finished_batch_items: set[str] = set()
         self.worker_operation: str | None = None
         self.worker_target: int | None = None
         self.worker_error: BaseException | None = None
@@ -496,6 +507,8 @@ class TuiOperations:
     def start_pending_worker(self) -> None:
         """Start work deferred until its in-progress Status has been rendered."""
 
+        if self._save is not None and self._save.worker.ident is None:
+            self._save.worker.start()
         pending = self._pending_worker
         if pending is None:
             return
@@ -652,7 +665,7 @@ class TuiOperations:
 
     @property
     def operation_resource_busy(self) -> bool:
-        """Whether the shared single-worker operation resource is occupied."""
+        """Whether a new exclusive background operation must wait."""
 
         return self.busy
 
@@ -662,6 +675,8 @@ class TuiOperations:
 
         if not self.busy:
             return frozenset()
+        if self._save is not None:
+            return self._owned_item_ids | {self._save.item_id}
         return self._owned_item_ids
 
     def owns_item(self, item_id: str | None) -> bool:
@@ -692,7 +707,10 @@ class TuiOperations:
             item_id,
             action=action,
             owned_item_ids=self.owned_item_ids,
-            operation=self.worker_operation,
+            operation=(
+                "accept" if self._save is not None and item_id == self._save.item_id
+                else self.worker_operation
+            ),
         )
 
     def settings_change_conflict_status(
@@ -704,7 +722,7 @@ class TuiOperations:
         return self._conflict_policy.settings_change_conflict_status(
             changed_names,
             busy=self.busy,
-            operation=self.worker_operation,
+            operation="accept" if self._save is not None else self.worker_operation,
         )
 
     def generation_conflict_status(
@@ -784,6 +802,7 @@ class TuiOperations:
         batch: CaptionBatch | None = None,
     ) -> tuple[OperationEffect, ...]:
         effects: list[OperationEffect] = []
+        concurrent_save = self._save is not None and self.generation_slot_busy
 
         def caption_label(item_id: str | None) -> str | None:
             if batch is None or item_id is None:
@@ -798,6 +817,8 @@ class TuiOperations:
             try:
                 event = self.events.get_nowait()
             except queue.Empty:
+                if concurrent_save:
+                    return combine_concurrent_outcomes(effects)
                 return tuple(effects)
 
             if self._consume_preview_event(event, effects):
@@ -873,7 +894,9 @@ class TuiOperations:
             )
             return True
         if isinstance(event, TakeAcceptanceCompletedEvent):
-            self._finish_deferred_operation(event.error)
+            self._save = None
+            if self.worker_operation == "accept":
+                self._finish_deferred_operation(event.error)
             if event.error is None:
                 self.current_take = None
             effects.extend(self._acceptance.completion_effects(event))
@@ -928,6 +951,7 @@ class TuiOperations:
                     )
                 )
             if event.item_finished or event.take_number == event.take_total:
+                self._finished_batch_items.add(event.item_id)
                 effects.append(
                     GenerationOutcomeEffect(event.item_id, "completed")
                 )
@@ -1065,7 +1089,6 @@ class TuiOperations:
             and self.worker_error is None
         )
         cancelled = self.cancellation_requested and not finished_full_count
-        self.busy = False
         status = generation_done_status(
             operation=operation,
             owner=owner,
@@ -1109,10 +1132,10 @@ class TuiOperations:
                         "failed",
                     )
                 )
-        self.worker_operation = None
-        self.worker_target = None
+        self._set_save_or_idle()
         self._worker_item_id = None
         self._owned_item_ids = frozenset()
+        self._finished_batch_items.clear()
         self._active_operation_id = None
         self._batch_progress_item_id = None
         self._batch_progress_caption_number = None
@@ -1183,9 +1206,16 @@ class TuiOperations:
     def clear_current_take(self) -> None:
         self._playback.clear_current_take()
 
-    @staticmethod
-    def _saved_output_status(saved: Any) -> Status:
-        return TuiTakeAcceptanceOwner.saved_output_status(saved)
+    def _set_save_or_idle(self) -> None:
+        """Expose a standalone save when no synthesis owns the progress fields."""
+
+        self.busy = self._save is not None
+        self.worker_operation = "accept" if self._save else None
+        self.worker_target = self._save.number if self._save else None
+        if self._save is not None:
+            self.worker_error = None
+            self.operation_completed = 0
+            self.operation_total = 1
 
     def accept_take(
         self,
@@ -1197,21 +1227,21 @@ class TuiOperations:
     ) -> tuple[OperationEffect, ...]:
         if session is None:
             return ()
-        conflict = self.resource_conflict_status(f"Save Take {number}")
+        conflict = self._conflict_policy.save_conflict_status(
+            number,
+            busy=self.busy,
+            operation=self.worker_operation,
+            saving=self._save is not None,
+            generation_item_ids=(
+                self._owned_item_ids - self._finished_batch_items
+                if self.generation_slot_busy and self._owned_item_ids else None
+            ),
+            item_id=item_id,
+        )
         if conflict is not None:
             return (UpdateStatusEffect(conflict),)
 
         self.stop_playback()
-        self.busy = True
-        self.worker_operation = "accept"
-        self.worker_target = number
-        self._owned_item_ids = frozenset({item_id})
-        self.worker_error = None
-        self.operation_completed = 0
-        self.operation_total = 1
-        self._cancellation_event = None
-        self.cancellation_requested = False
-
         work = self._acceptance.make_work(
             session,
             number,
@@ -1219,21 +1249,29 @@ class TuiOperations:
             emit_event=self.events.put,
             event_factory=TakeAcceptanceCompletedEvent,
         )
-        self._pending_worker = (work, "voiceger-tui-acceptance")
+        self._save = _TakeSave(
+            item_id, number,
+            Thread(target=work, name="voiceger-tui-acceptance", daemon=True),
+        )
+        if not self.generation_slot_busy:
+            self._set_save_or_idle()
         return (UpdateStatusEffect(f"Saving Take {number}…"),)
 
     def join_worker(self) -> None:
         self.start_pending_worker()
-        worker = self.worker
-        if worker is None or worker.ident is None:
-            return
-        while worker.is_alive():
-            try:
-                worker.join(timeout=0.1)
-            except KeyboardInterrupt:
-                self.request_batch_cancellation()
+        for worker in (self.worker, self._save.worker if self._save else None):
+            if worker is None or worker.ident is None:
+                continue
+            while worker.is_alive():
+                try:
+                    worker.join(timeout=0.1)
+                except KeyboardInterrupt:
+                    self.request_batch_cancellation()
 
     def worker_is_alive(self) -> bool:
+        if self._save is not None:
+            if self._save.worker.ident is None or self._save.worker.is_alive():
+                return True
         return self._pending_worker is not None or (
             self.worker is not None and self.worker.is_alive()
         )

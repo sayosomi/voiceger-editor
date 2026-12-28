@@ -1083,6 +1083,51 @@ class TuiBatchGenerationTests(unittest.TestCase):
             exit_requested=False,
         )
 
+    def test_batch_allows_saving_finished_item_but_protects_current_and_future_items(self):
+        blocked, release = Event(), Event()
+        first = BatchFakeSession("first", [])
+        first.accept_take = Mock(return_value=SimpleNamespace(
+            wav_path=Path("first.wav"), text_path=None,
+        ))
+        current = BatchFakeSession(
+            "current", [], existing=True, block_take=1,
+            blocked_event=blocked, release_event=release,
+        )
+        future = BatchFakeSession("future", [], existing=True)
+        batch = self.make_batch(
+            CaptionBatchItem(first, item_id="first"),
+            CaptionBatchItem(current, item_id="current"),
+            CaptionBatchItem(future, item_id="future"),
+        )
+        operations = TuiOperations()
+        self.addCleanup(operations.join_worker)
+        self.addCleanup(release.set)
+        operations.start_batch_generation(batch, navigation_revision=0)
+        self.assertTrue(blocked.wait(timeout=2))
+        self.consume(operations)
+        progress = operations.background_operation_progress
+        self.assertEqual(progress.item_id, "current")
+        batch.items[2].included_for_generation = False
+        for session in (current, future):
+            effects = operations.accept_take(
+                session, 1, item_id=session.name, pronunciation_index=0,
+            )
+            self.assertIn("Save Take 1 is unavailable", effects[0].status)
+
+        effects = operations.accept_take(
+            first, 1, item_id="first", pronunciation_index=0,
+        )
+        self.assertEqual(effects, (UpdateStatusEffect("Saving Take 1…"),))
+        operations.start_pending_worker()
+        operations._save.worker.join(timeout=2)
+        self.assertIn(TakeAcceptedEffect("first", 1), self.consume(operations))
+        self.assertEqual(operations.background_operation_progress, progress)
+        first.accept_take.assert_called_once_with(1)
+        release.set()
+        operations.join_worker()
+        self.assertIn(GenerationOutcomeEffect("future", "completed"), self.consume(operations))
+        self.assertFalse(operations.busy)
+
     def test_batch_progress_snapshot_tracks_stable_operation_and_item(self):
         first = CaptionBatchItem(BatchFakeSession("first", []), item_id="first")
         second = CaptionBatchItem(BatchFakeSession("second", []), item_id="second")

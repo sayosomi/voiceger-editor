@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 import os
-from threading import Event
+from threading import Event, Lock
 from typing import TYPE_CHECKING, Any, Callable, Iterable
 
 from .caption_batch import CaptionBatchItem
@@ -28,6 +28,32 @@ if TYPE_CHECKING:
     from .tui_dictionary_operations import DictionaryOperationIntent
 
 
+class _QuietWorkerOutput:
+    """Share process-wide stream redirection across overlapping TUI workers."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._users = 0
+        self._stack = ExitStack()
+
+    def __enter__(self) -> None:
+        with self._lock:
+            if not self._users:
+                sink = self._stack.enter_context(open(os.devnull, "w", encoding="utf-8"))
+                self._stack.enter_context(redirect_stdout(sink))
+                self._stack.enter_context(redirect_stderr(sink))
+            self._users += 1
+
+    def __exit__(self, *exc_info: Any) -> None:
+        with self._lock:
+            self._users -= 1
+            if not self._users:
+                self._stack.close()
+
+
+quiet_worker_output = _QuietWorkerOutput()
+
+
 def make_batch_generation_work(
     plan: tuple[tuple[CaptionBatchItem, int, tuple[int, ...], frozenset[int]], ...],
     *,
@@ -40,114 +66,112 @@ def make_batch_generation_work(
     def work() -> None:
         overall_completed = 0
         try:
-            with open(os.devnull, "w", encoding="utf-8") as sink:
-                with redirect_stdout(sink), redirect_stderr(sink):
-                    for caption_number, (item, take_total, numbers, protected) in enumerate(
-                        plan, start=1
-                    ):
-                        if cancellation_event.is_set():
-                            break
-                        iterator = None
+            with quiet_worker_output:
+                for caption_number, (item, take_total, numbers, protected) in enumerate(
+                    plan, start=1
+                ):
+                    if cancellation_event.is_set():
+                        break
+                    with ExitStack() as cleanup:
                         try:
-                            try:
-                                if not item.session.is_prepared:
-                                    item.session.prepare_from_caption()
-                                replacing_existing = item.session.has_active_batch
-                                if replacing_existing:
-                                    if protected:
-                                        values = item.session.regenerate_all_takes(
-                                            take_count=take_total,
-                                            protected_numbers=protected,
-                                        )
-                                    else:
-                                        values = item.session.regenerate_all_takes(
-                                            take_count=take_total
-                                        )
+                            if not item.session.is_prepared:
+                                item.session.prepare_from_caption()
+                            replacing_existing = item.session.has_active_batch
+                            if replacing_existing:
+                                if protected:
+                                    values = item.session.regenerate_all_takes(
+                                        take_count=take_total,
+                                        protected_numbers=protected,
+                                    )
                                 else:
-                                    values = item.session.generate_takes(
+                                    values = item.session.regenerate_all_takes(
                                         take_count=take_total
                                     )
-                                iterator = iter(values)
+                            else:
+                                values = item.session.generate_takes(
+                                    take_count=take_total
+                                )
+                            iterator = iter(values)
+                            close = getattr(iterator, "close", None)
+                            if callable(close):
+                                cleanup.callback(close)
+                        except BaseException as exc:
+                            emit_event(
+                                BatchGenerationFailedEvent(
+                                    item_id=item.item_id,
+                                    caption_number=caption_number,
+                                    caption_total=len(plan),
+                                    take_number=1,
+                                    take_total=take_total,
+                                    error=exc,
+                                )
+                            )
+                            return
+
+                        for take_number in numbers:
+                            if cancellation_event.is_set():
+                                emit_event(
+                                    BatchGenerationCancelledEvent(
+                                        item_id=item.item_id
+                                    )
+                                )
+                                return
+                            emit_event(
+                                BatchGenerationProgressEvent(
+                                    item_id=item.item_id,
+                                    caption_number=caption_number,
+                                    caption_total=len(plan),
+                                    take_number=take_number,
+                                    take_total=take_total,
+                                    overall_completed=overall_completed,
+                                    overall_total=overall_total,
+                                )
+                            )
+                            try:
+                                next(iterator)
+                            except StopIteration:
+                                emit_event(
+                                    BatchGenerationFailedEvent(
+                                        item_id=item.item_id,
+                                        caption_number=caption_number,
+                                        caption_total=len(plan),
+                                        take_number=take_number,
+                                        take_total=take_total,
+                                        error=RuntimeError(
+                                            "take generation ended before the requested count"
+                                        ),
+                                    )
+                                )
+                                return
                             except BaseException as exc:
                                 emit_event(
                                     BatchGenerationFailedEvent(
                                         item_id=item.item_id,
                                         caption_number=caption_number,
                                         caption_total=len(plan),
-                                        take_number=1,
+                                        take_number=take_number,
                                         take_total=take_total,
                                         error=exc,
                                     )
                                 )
                                 return
 
-                            for take_number in numbers:
-                                if cancellation_event.is_set():
-                                    emit_event(
-                                        BatchGenerationCancelledEvent(
-                                            item_id=item.item_id
-                                        )
-                                    )
-                                    return
-                                emit_event(
-                                    BatchGenerationProgressEvent(
-                                        item_id=item.item_id,
-                                        caption_number=caption_number,
-                                        caption_total=len(plan),
-                                        take_number=take_number,
-                                        take_total=take_total,
-                                        overall_completed=overall_completed,
-                                        overall_total=overall_total,
-                                    )
-                                )
-                                try:
-                                    next(iterator)
-                                except StopIteration:
-                                    emit_event(
-                                        BatchGenerationFailedEvent(
-                                            item_id=item.item_id,
-                                            caption_number=caption_number,
-                                            caption_total=len(plan),
-                                            take_number=take_number,
-                                            take_total=take_total,
-                                            error=RuntimeError(
-                                                "take generation ended before the requested count"
-                                            ),
-                                        )
-                                    )
-                                    return
-                                except BaseException as exc:
-                                    emit_event(
-                                        BatchGenerationFailedEvent(
-                                            item_id=item.item_id,
-                                            caption_number=caption_number,
-                                            caption_total=len(plan),
-                                            take_number=take_number,
-                                            take_total=take_total,
-                                            error=exc,
-                                        )
-                                    )
-                                    return
-
-                                overall_completed += 1
-                                emit_event(
-                                    BatchCandidateReadyEvent(
-                                        item_id=item.item_id,
-                                        caption_number=caption_number,
-                                        caption_total=len(plan),
-                                        take_number=take_number,
-                                        take_total=take_total,
-                                        overall_completed=overall_completed,
-                                        overall_total=overall_total,
-                                        replacing_existing=replacing_existing,
-                                        item_finished=take_number == numbers[-1],
-                                    )
-                                )
-                        finally:
-                            if iterator is not None:
-                                close = getattr(iterator, "close", None)
-                                if callable(close):
-                                    close()
+                            overall_completed += 1
+                            ready = BatchCandidateReadyEvent(
+                                item_id=item.item_id,
+                                caption_number=caption_number,
+                                caption_total=len(plan),
+                                take_number=take_number,
+                                take_total=take_total,
+                                overall_completed=overall_completed,
+                                overall_total=overall_total,
+                                replacing_existing=replacing_existing,
+                                item_finished=take_number == numbers[-1],
+                            )
+                            if ready.item_finished:
+                                # Finish any resize before allowing a save of this Caption.
+                                cleanup.close()
+                            emit_event(ready)
         finally:
             emit_event(OperationDoneEvent())
 
@@ -164,9 +188,8 @@ def make_preview_work(
 
     def work() -> None:
         try:
-            with open(os.devnull, "w", encoding="utf-8") as sink:
-                with redirect_stdout(sink), redirect_stderr(sink):
-                    result = session.preview_synthesis(query_snapshot)
+            with quiet_worker_output:
+                result = session.preview_synthesis(query_snapshot)
             emit_event(
                 PreviewReadyEvent(
                     audio=result["audio"],
@@ -191,9 +214,8 @@ def make_preparation_work(
 
     def work() -> None:
         try:
-            with open(os.devnull, "w", encoding="utf-8") as sink:
-                with redirect_stdout(sink), redirect_stderr(sink):
-                    session.prepare_from_caption()
+            with quiet_worker_output:
+                session.prepare_from_caption()
         except BaseException as exc:
             emit_event(
                 SessionPreparationCompletedEvent(
@@ -222,9 +244,8 @@ def make_dictionary_work(
 
     def work() -> None:
         try:
-            with open(os.devnull, "w", encoding="utf-8") as sink:
-                with redirect_stdout(sink), redirect_stderr(sink):
-                    value = intent.work()
+            with quiet_worker_output:
+                value = intent.work()
         except BaseException as exc:
             emit_event(
                 DictionaryOperationCompletedEvent(
@@ -253,15 +274,14 @@ def make_generation_work(
 
     def work() -> None:
         try:
-            with open(os.devnull, "w", encoding="utf-8") as sink:
-                with redirect_stdout(sink), redirect_stderr(sink):
-                    values = iter(make_values())
-                    while not cancellation_event.is_set():
-                        try:
-                            candidate = next(values)
-                        except StopIteration:
-                            break
-                        emit_event(GenerationCandidateEvent(candidate))
+            with quiet_worker_output:
+                values = iter(make_values())
+                while not cancellation_event.is_set():
+                    try:
+                        candidate = next(values)
+                    except StopIteration:
+                        break
+                    emit_event(GenerationCandidateEvent(candidate))
         except BaseException as exc:
             emit_event(GenerationFailedEvent(exc))
         finally:

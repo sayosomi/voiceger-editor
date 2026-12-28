@@ -1,8 +1,31 @@
-"""Pure generation Status decisions from immutable lifecycle snapshots."""
+"""Pure operation Status decisions from lifecycle snapshots and effects."""
 
 from __future__ import annotations
 
-from .tui_status import Status, error_status
+from .tui_operation_contracts import OperationEffect, UpdateStatusEffect
+from .tui_status import Status, StatusKind, error_status
+
+
+def combine_concurrent_outcomes(
+    effects: list[OperationEffect],
+) -> tuple[OperationEffect, ...]:
+    """Keep both outcomes visible when generation and saving finish in one poll."""
+
+    other = []
+    outcomes = []
+    for effect in effects:
+        if isinstance(effect, UpdateStatusEffect) and effect.channel == "status":
+            if effect.status not in outcomes:
+                outcomes.append(effect.status)
+        else:
+            other.append(effect)
+    if len(outcomes) < 2:
+        return tuple(effects)
+
+    priority = (StatusKind.ERROR, StatusKind.WARNING, StatusKind.INFO)
+    outcomes.sort(key=lambda status: priority.index(status.kind))
+    combined = Status(outcomes[0].kind, " · ".join(outcomes))
+    return (*other, UpdateStatusEffect(combined))
 
 
 def generation_candidate_status(

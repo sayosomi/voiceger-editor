@@ -11,6 +11,25 @@ from .tui_status import Status, warning_status
 class TuiOperationConflictPolicy:
     """Own conflict/status policy without owning or copying lifecycle state."""
 
+    @classmethod
+    def save_conflict_status(
+        cls,
+        number: int,
+        *,
+        busy: bool,
+        operation: str | None,
+        saving: bool,
+        generation_item_ids: frozenset[str] | None,
+        item_id: str,
+    ) -> Status | None:
+        action = f"Save Take {number}"
+        if saving:
+            return cls.resource_conflict_status(action, busy=True, operation="accept")
+        # Require a known synthesis owner before allowing concurrent access.
+        if generation_item_ids is not None and item_id not in generation_item_ids:
+            return None
+        return cls.resource_conflict_status(action, busy=busy, operation=operation)
+
     @staticmethod
     def resource_conflict_status(
         action: str,

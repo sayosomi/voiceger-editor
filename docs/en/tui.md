@@ -273,6 +273,11 @@ acceptance marker. BATCH LIST generation also skips accepted Take slots.
 ## Accept a Take
 
 Focus a Take and press Enter. Repeat for any other Takes you want to accept.
+You can save one Take at a time while another Caption is generating. During
+batch generation, you can save Takes from completed Captions and Captions
+outside the batch. For a Caption still waiting or generating, wait until its
+generation finishes.
+
 Each newly accepted Take is saved independently in the configured audio format
 (WAV or FLAC, or MP3 when ffmpeg is available).
 

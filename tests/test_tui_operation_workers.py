@@ -78,6 +78,31 @@ class TuiOperationWorkerTests(unittest.TestCase):
         self.assertEqual(events[-1], OperationDoneEvent())
         session.generate_takes.assert_called_once_with(take_count=2)
 
+    def test_batch_finishes_resize_before_publishing_the_last_candidate(self):
+        closed = Event()
+        ready = []
+
+        def regenerate(**kwargs):
+            try:
+                yield 1
+                yield 2
+            finally:
+                closed.set()
+
+        def emit(event):
+            if isinstance(event, BatchCandidateReadyEvent):
+                ready.append((event.item_finished, closed.is_set()))
+
+        session = SimpleNamespace(
+            is_prepared=True, has_active_batch=True, regenerate_all_takes=regenerate,
+        )
+        item = SimpleNamespace(item_id="one", session=session)
+        make_batch_generation_work(
+            ((item, 3, (1, 2), frozenset({3})),),
+            overall_total=2, cancellation_event=Event(), emit_event=emit,
+        )()
+        self.assertEqual(ready, [(False, False), (True, True)])
+
     def test_batch_cancels_after_inflight_take_and_emits_done(self):
         events = []
         cancel = Event()
