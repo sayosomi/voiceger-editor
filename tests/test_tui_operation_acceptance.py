@@ -151,7 +151,7 @@ class TuiTakeAcceptanceTests(unittest.TestCase):
         progress = operations.background_operation_progress
         operations.accept_take(reviewed, 18, item_id="reviewed", pronunciation_index=0)
         operations.start_pending_worker()
-        operations._save.worker.join(timeout=2)
+        operations._caption_work.worker.join(timeout=2)
         self.assertEqual(self.consume(), (
             UpdateStatusEffect(error_status("Take 18 was not saved: disk full")),
         ))

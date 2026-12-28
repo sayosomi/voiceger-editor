@@ -2,30 +2,41 @@
 
 from __future__ import annotations
 
-from .tui_operation_contracts import OperationEffect, UpdateStatusEffect
+from dataclasses import replace
+
+from .tui_operation_contracts import (
+    OperationEffect, SessionPreparationCompletedEffect, UpdateStatusEffect,
+)
 from .tui_status import Status, StatusKind, error_status
+
+
+def combined_status(*outcomes: Status) -> Status:
+    priority = (StatusKind.ERROR, StatusKind.WARNING, StatusKind.INFO)
+    ordered = sorted(dict.fromkeys(outcomes), key=lambda status: priority.index(status.kind))
+    return Status(ordered[0].kind, " · ".join(ordered))
 
 
 def combine_concurrent_outcomes(
     effects: list[OperationEffect],
 ) -> tuple[OperationEffect, ...]:
-    """Keep both outcomes visible when generation and saving finish in one poll."""
+    """Keep both outcomes visible when two workers finish in one poll."""
 
     other = []
     outcomes = []
+    preparation = None
     for effect in effects:
         if isinstance(effect, UpdateStatusEffect) and effect.channel == "status":
-            if effect.status not in outcomes:
-                outcomes.append(effect.status)
+            outcomes.append(effect.status)
+        elif isinstance(effect, SessionPreparationCompletedEffect):
+            preparation = effect
         else:
             other.append(effect)
+    if preparation is not None and outcomes:
+        # Editable row validation determines the final preparation Status on the UI thread.
+        return (*other, replace(preparation, generation_status=combined_status(*outcomes)))
     if len(outcomes) < 2:
         return tuple(effects)
-
-    priority = (StatusKind.ERROR, StatusKind.WARNING, StatusKind.INFO)
-    outcomes.sort(key=lambda status: priority.index(status.kind))
-    combined = Status(outcomes[0].kind, " · ".join(outcomes))
-    return (*other, UpdateStatusEffect(combined))
+    return (*other, UpdateStatusEffect(combined_status(*outcomes)))
 
 
 def generation_candidate_status(

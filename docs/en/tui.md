@@ -159,6 +159,12 @@ When a Batch Item has not been prepared yet, opening it automatically starts the
 same preparation pipeline and shows preparation Status until it completes. This
 includes English-only Captions, which use Voiceger's English G2P.
 
+You can open an unprepared Caption or press `P` to rebuild its pronunciation
+while another Caption is generating. During batch generation, this works for
+completed Captions and Captions outside the batch. Preparation and Take saving
+share one worker, so finish one before starting the other. English pronunciation
+may wait for Voiceger to finish using the shared runtime.
+
 If manual pronunciation edits already exist, the TUI asks for confirmation before replacing them.
 
 Rebuilding pronunciation clears existing candidate Takes and any acceptance state tied to them.

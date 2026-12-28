@@ -1083,7 +1083,7 @@ class TuiBatchGenerationTests(unittest.TestCase):
             exit_requested=False,
         )
 
-    def test_batch_allows_saving_finished_item_but_protects_current_and_future_items(self):
+    def test_batch_allows_save_and_rebuild_only_after_the_item_finishes(self):
         blocked, release = Event(), Event()
         first = BatchFakeSession("first", [])
         first.accept_take = Mock(return_value=SimpleNamespace(
@@ -1113,16 +1113,38 @@ class TuiBatchGenerationTests(unittest.TestCase):
                 session, 1, item_id=session.name, pronunciation_index=0,
             )
             self.assertIn("Save Take 1 is unavailable", effects[0].status)
+            denied = operations.start_session_preparation(
+                session, rebuild=True, item_id=session.name,
+            )
+            self.assertIn("Pronunciation preparation is unavailable", denied[0].status)
+            self.assertEqual(session.prepare_calls, 0)
 
         effects = operations.accept_take(
             first, 1, item_id="first", pronunciation_index=0,
         )
         self.assertEqual(effects, (UpdateStatusEffect("Saving Take 1…"),))
+        denied = operations.start_session_preparation(first, rebuild=True, item_id="first")
+        self.assertIn("a Take is being saved", denied[0].status)
         operations.start_pending_worker()
-        operations._save.worker.join(timeout=2)
+        operations._caption_work.worker.join(timeout=2)
         self.assertIn(TakeAcceptedEffect("first", 1), self.consume(operations))
         self.assertEqual(operations.background_operation_progress, progress)
         first.accept_take.assert_called_once_with(1)
+        self.assertIsNone(operations.item_mutation_conflict_status(
+            batch, "first", action="rebuilding pronunciation", allow_finished_generation=True,
+        ))
+        start = operations.start_session_preparation(first, rebuild=True, item_id="first")
+        self.assertEqual(start, (UpdateStatusEffect("Rebuilding pronunciation…"),))
+        denied = operations.accept_take(first, 2, item_id="first", pronunciation_index=0)
+        self.assertIn("pronunciation preparation is active", denied[0].status)
+        operations.start_pending_worker()
+        operations._caption_work.worker.join(timeout=2)
+        self.assertIn(
+            SessionPreparationCompletedEffect(first, True, item_id="first"),
+            self.consume(operations),
+        )
+        self.assertEqual(first.prepare_calls, 1)
+        self.assertEqual(operations.background_operation_progress, progress)
         release.set()
         operations.join_worker()
         self.assertIn(GenerationOutcomeEffect("future", "completed"), self.consume(operations))
