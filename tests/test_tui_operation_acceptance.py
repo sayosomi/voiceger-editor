@@ -1,6 +1,7 @@
 """Deferred Take-acceptance and completion/status regression tests."""
 
 from pathlib import Path
+import sys
 from threading import Event
 from types import SimpleNamespace
 import unittest
@@ -76,6 +77,92 @@ class TuiTakeAcceptanceTests(unittest.TestCase):
                 UpdateStatusEffect("Saved saved.wav and saved.txt."),
             ),
         )
+
+    def test_generation_finishes_first_and_shutdown_waits_for_unfinished_save(self):
+        generation_started, finish_generation = Event(), Event()
+        saving, finish_save = Event(), Event()
+        operations = self.operations
+        streams = sys.stdout, sys.stderr
+
+        def generate():
+            generation_started.set()
+            if not finish_generation.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            yield candidate(1)
+
+        def fail_save(number):
+            saving.set()
+            if not finish_save.wait(timeout=5):
+                raise RuntimeError("save was not released")
+            raise OSError("disk full")
+
+        self.addCleanup(operations.join_worker)
+        self.addCleanup(finish_generation.set)
+        self.addCleanup(finish_save.set)
+        session = FakeSession((candidate(18),))
+        session.accept_take = fail_save
+        operations.run_worker(
+            generate, "Generating", operation="initial", take_count=1,
+            navigation_revision=1, item_id="generating",
+        )
+        self.assertTrue(generation_started.wait(timeout=2))
+        operations.accept_take(session, 18, item_id="saving", pronunciation_index=0)
+        operations.start_pending_worker()
+        self.assertTrue(saving.wait(timeout=2))
+        finish_generation.set()
+        operations.worker.join(timeout=2)
+        self.consume()
+        self.assertIsNone(operations.background_operation_progress)
+        self.assertTrue(operations.busy)
+        self.assertTrue(operations.worker_is_alive())
+        self.assertEqual(operations.owned_item_ids, {"saving"})
+        self.assertIsNotNone(operations.resource_conflict_status("Generate Caption"))
+        self.assertIn("Take save", operations.request_shutdown()[0].status)
+        finish_save.set()
+        operations.join_worker()
+        self.assertFalse(operations.worker_is_alive())
+        self.assertEqual(self.consume(), (
+            UpdateStatusEffect(error_status("Take 18 was not saved: disk full")),
+        ))
+        self.assertEqual((sys.stdout, sys.stderr), streams)
+        self.assertFalse(operations.busy)
+        self.assertFalse(operations.owned_item_ids)
+
+    def test_save_failure_does_not_end_regeneration_or_replace_its_target(self):
+        operations = self.operations
+        generating = FakeSession((candidate(2),))
+        reviewed = FakeSession((candidate(18),))
+        reviewed.accept_error = OSError("disk full")
+        started, release = Event(), Event()
+
+        def regenerate(number):
+            started.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("regeneration was not released")
+            return candidate(number)
+
+        generating.regenerate_take = regenerate
+        self.addCleanup(operations.join_worker)
+        self.addCleanup(release.set)
+        operations.start_regeneration(
+            generating, 2, take_count=2, navigation_revision=0, item_id="generating",
+        )
+        self.assertTrue(started.wait(timeout=2))
+        progress = operations.background_operation_progress
+        operations.accept_take(reviewed, 18, item_id="reviewed", pronunciation_index=0)
+        operations.start_pending_worker()
+        operations._save.worker.join(timeout=2)
+        self.assertEqual(self.consume(), (
+            UpdateStatusEffect(error_status("Take 18 was not saved: disk full")),
+        ))
+        self.assertEqual(operations.background_operation_progress, progress)
+        self.assertEqual(operations.worker_target, 2)
+        self.assertIsNone(operations.worker_error)
+        self.assertEqual(operations.owned_item_ids, {"generating"})
+        release.set()
+        operations.join_worker()
+        self.consume()
+        self.assertFalse(operations.busy)
 
     def test_candidate_acceptance_reports_wav_lab_and_nonfatal_warning(self):
         session = FakeSession((candidate(3),))

@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import redirect_stderr, redirect_stdout
-import os
 from typing import Any, Callable
 
 from .session import UtteranceSession
+from .tui_operation_workers import quiet_worker_output
 from .tui_status import Status, error_status, info_status, warning_status
 
 
@@ -33,9 +32,8 @@ class TuiTakeAcceptanceOwner:
     ) -> Callable[[], None]:
         def work() -> None:
             try:
-                with open(os.devnull, "w", encoding="utf-8") as sink:
-                    with redirect_stdout(sink), redirect_stderr(sink):
-                        saved = session.accept_take(number)
+                with quiet_worker_output:
+                    saved = session.accept_take(number)
             except BaseException as exc:
                 emit_event(
                     event_factory(

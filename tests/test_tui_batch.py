@@ -618,9 +618,62 @@ class TuiBatchControllerTests(unittest.TestCase):
 from threading import Event
 from voiceger_editor.caption_batch import CaptionBatchItem
 from voiceger_editor.tui_status import StatusKind, warning_status
-from tests.tui_app_test_support import TuiAppTestCase, FakeScreen, FakeSession as AppFakeSession, candidate, mixed_query
+from tests.tui_app_test_support import TuiAppTestCase, FakeScreen, FakeSession as AppFakeSession, candidate, focus_candidate, mixed_query
 
 class TuiBatchIntegrationTests(TuiAppTestCase):
+    def test_enter_saves_take_while_another_caption_keeps_generating(self):
+        app = self.make_app(query=mixed_query())
+        generating = app._batch.batch.items[0]
+        reviewed = CaptionBatchItem(AppFakeSession(
+            query=mixed_query(), candidates=tuple(candidate(n) for n in range(1, 19))
+        ))
+        app._batch.batch.add_item(reviewed)
+        operations = app._operations
+        operations.play_take = Mock(return_value=())
+        started, release = Event(), Event()
+
+        def generate():
+            started.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            yield candidate(1)
+
+        generating.session.generate_takes = generate
+        self.addCleanup(operations.join_worker)
+        self.addCleanup(release.set)
+        app._handle_key("g")
+        self.assertTrue(started.wait(timeout=2))
+        progress = operations.background_operation_progress
+        app._handle_key("]")
+        self.assertIs(app.session, reviewed.session)
+        focus_candidate(app, 18)
+        app._handle_key("\n")
+        self.assertEqual(app._status, "Saving Take 18…")
+        self.assertEqual(reviewed.session.accept_calls, [])
+        self.assertEqual(operations.owned_item_ids, {generating.item_id, reviewed.item_id})
+        self.assertIsNotNone(operations.settings_change_conflict_status(("output_dir",)))
+        app._handle_key("\n")
+        self.assertIn("a Take is being saved", app._status)
+
+        operations.start_pending_worker()
+        operations._save.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(reviewed.session.accept_calls, [18])
+        self.assertEqual(reviewed.accepted_take_numbers, {18})
+        self.assertFalse(generating.is_accepted)
+        self.assertEqual(app._status, "Saved accepted-18.wav.")
+        self.assertEqual(operations.background_operation_progress, progress)
+        self.assertEqual(operations.owned_item_ids, {generating.item_id})
+        self.assertIsNone(operations.settings_change_conflict_status(("output_dir",)))
+        self.assertTrue(operations.can_cancel_batch)
+        operations.request_batch_cancellation()
+        release.set()
+        operations.join_worker()
+        app._consume_events()
+        self.assertFalse(operations.busy)
+        self.assertIn("cancelled", app._status)
+        self.assertTrue(reviewed.is_take_accepted(18))
+
     def test_other_batch_item_shows_busy_generate_and_explains_owner(self):
         app = self.make_app(query=mixed_query())
         first_item_id = app._batch.open_item_id
