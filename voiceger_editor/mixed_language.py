@@ -45,6 +45,8 @@ def _character_language(char: str) -> str | None:
     if (
         0x3040 <= code <= 0x30FF  # Hiragana / Katakana
         or 0x31F0 <= code <= 0x31FF  # Katakana phonetic extensions
+        or 0xFF21 <= code <= 0xFF3A  # Fullwidth Latin uppercase
+        or 0xFF41 <= code <= 0xFF5A  # Fullwidth Latin lowercase
         or 0xFF65 <= code <= 0xFF9F  # Halfwidth katakana
         or 0x3400 <= code <= 0x9FFF  # CJK ideographs
         or 0xF900 <= code <= 0xFAFF  # CJK compatibility ideographs

@@ -49,7 +49,8 @@ class MainShortcut:
 
 _MAIN_SHORTCUTS: tuple[MainShortcut, ...] = (
     MainShortcut("caption", "Caption", "e"),
-    MainShortcut("build_pronunciation", "Build pronunciation", "p"),
+    MainShortcut("build_pronunciation", "Build pronunciation", "b"),
+    MainShortcut("preview", "Preview", "p"),
     MainShortcut("add_section", "Add section", "a"),
     MainShortcut("generate", "Generate", "g"),
     MainShortcut("clear_candidates", "Clear candidates", "c"),

@@ -146,7 +146,7 @@ class FakeSession:
         self.replace_caption_calls.append(caption)
         self.caption = caption
 
-    def prepare_from_caption(self):
+    def prepare_from_caption(self, *, retain_english_groups=False):
         self.build_calls += 1
         if self.rebuild_error is not None:
             raise self.rebuild_error

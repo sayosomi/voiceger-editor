@@ -143,7 +143,7 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
 
         labels = [line.text for line in lines]
         caption_index = next(index for index, value in enumerate(labels) if "Caption :" in value)
-        build_index = labels.index("  [P] Build pronunciation")
+        build_index = labels.index("  [B] Build pronunciation")
         add_index = labels.index("  [A] Add section")
         generate_index = next(index for index, value in enumerate(labels) if value.startswith("  [G] Generate"))
         pronunciation_index = next(
@@ -153,7 +153,12 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
         self.assertEqual(build_index, caption_index + 1)
         self.assertTrue(labels[caption_index].endswith("[E] Caption : 明日はhello everyoneまた明日"))
         self.assertLess(build_index, pronunciation_index)
-        self.assertLess(pronunciation_index, add_index)
+        self.assertEqual(labels[add_index - 1], "  [P] Preview")
+        self.assertEqual(
+            [line.key for line in lines if line.text == "  [P] Preview"],
+            [("preview", None)],
+        )
+        self.assertLess(lines.index(selectable[-1]), add_index - 1)
         self.assertLess(add_index, generate_index)
         self.assertNotIn("Pronunciation", labels)
         self.assertEqual(selectable[0].text, "▶ JA | ア シ タ [ワ]")
@@ -402,7 +407,7 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
         )
         lines = self.renderer.navigation_document(state, 100)
         labels = {line.key: line.text for line in lines if line.key is not None}
-        self.assertEqual(labels[("build_pronunciation", None)], "  [P] Build pronunciation")
+        self.assertEqual(labels[("build_pronunciation", None)], "  [B] Build pronunciation")
         self.assertEqual(labels[("add_section", None)], "  [A] Add section")
         self.assertEqual(labels[("generate", None)], "▶ [G] Regenerate unaccepted (<<6 > total)")
         self.assertEqual(labels[("candidate", 1)], "  [1]   Take 1  Unknown | 1.00x | 0.01s")

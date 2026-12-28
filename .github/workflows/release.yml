@@ -11,7 +11,8 @@ permissions:
 jobs:
   build:
     name: Build Python distributions
-    runs-on: ubuntu-latest
+    # Match the Python 3.9 build environment in ci.yml.
+    runs-on: ubuntu-24.04
 
     steps:
       - name: Check out release tag

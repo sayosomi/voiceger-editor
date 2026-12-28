@@ -28,6 +28,7 @@ from .tui_navigation import (
     OpenHelp,
     OpenSettingsEditor,
     PlayCandidate,
+    PreviewUtterance,
     Quit,
     RegenerateAll,
     RegenerateCandidate,
@@ -35,6 +36,7 @@ from .tui_navigation import (
     UpdateNavigationStatus,
 )
 from .tui_numbered_list import NumberedListJump
+from .tui_operation_status import combined_status
 from .tui_text_editing import apply_text_edit_key
 from .tui_shortcuts import resolve_main_shortcut
 from .tui_status import (
@@ -403,6 +405,18 @@ class TuiBatchItemController:
                     )
             elif isinstance(action, EditPronunciationItem):
                 self.edit_selected_pronunciation(action.index, bindings)
+            elif isinstance(action, PreviewUtterance):
+                query = session.query if session is not None and session.is_prepared else None
+                if query is None or not (query.accent_phrases or query.voicegerSegments):
+                    actions.set_status(info_status(
+                        "Press B to build pronunciation before Preview."
+                    ))
+                    continue
+                actions.dispatch_operation_effects(
+                    actions.operations.start_preview(
+                        session, query, item_id=self.batch.open_item_id,
+                    )
+                )
             elif isinstance(action, AddSectionEditor):
                 conflict = self._item_mutation_conflict(
                     bindings,
@@ -528,9 +542,11 @@ class TuiBatchItemController:
         if session is None:
             return
         actions = bindings.actions
-        conflict = self._item_mutation_conflict(
-            bindings,
+        conflict = actions.operations.item_mutation_conflict_status(
+            self.batch.batch,
+            self.batch.open_item_id,
             action="rebuilding pronunciation",
+            allow_finished_generation=True,
         )
         if conflict is not None:
             actions.set_status(conflict)
@@ -578,16 +594,38 @@ class TuiBatchItemController:
         rebuild: bool,
         error: BaseException | None,
         bindings: BatchItemBindings,
+        item_id: str | None = None,
+        generation_status: Status | None = None,
     ) -> None:
-        """Apply one preparation result to the currently open Batch Item."""
+        """Retire old candidate state on its owner and update only the open editor."""
 
-        if session is not bindings.get_session():
-            return
         actions = bindings.actions
+
+        def report(status: Status) -> None:
+            actions.set_status(
+                combined_status(status, generation_status) if generation_status else status
+            )
+
+        item = self.batch.batch.get_item(item_id) if item_id is not None else None
+        if error is None and item is not None:
+            item.clear_generation_outcome()
+            if rebuild:
+                item.clear_acceptance()
+        if session is not bindings.get_session():
+            owner = (
+                f"Caption {self.batch.batch.items.index(item) + 1}"
+                if item is not None else "Caption"
+            )
+            if error is not None:
+                report(error_status(f"{owner} pronunciation preparation failed: {error}"))
+            elif generation_status:
+                verb = "rebuilt" if rebuild else "prepared"
+                report(info_status(f"{owner} pronunciation {verb}."))
+            return
         if error is not None:
             self._pending_prepare_focus = None
             label = "rebuilt" if rebuild else "prepared"
-            actions.set_status(
+            report(
                 error_status(f"Pronunciation was not {label}: {error}")
             )
             return
@@ -610,7 +648,7 @@ class TuiBatchItemController:
             "".join(text for _, text, _ in sections) != session.caption
         ):
             self._pending_prepare_focus = None
-            actions.set_status(
+            report(
                 grouping_error or error_status(
                     "Pronunciation was not fully prepared: some Caption "
                     "sections have no editable pronunciation."
@@ -620,7 +658,6 @@ class TuiBatchItemController:
 
         actions.operations.stop_playback()
         actions.operations.clear_current_take()
-        self.batch.clear_open_item_generation_outcome()
         if rebuild:
             self._pending_prepare_focus = None
             self.dispatch_navigation_actions(
@@ -644,7 +681,7 @@ class TuiBatchItemController:
                     pending_focus[1],
                     bindings,
                 )
-        actions.set_status(
+        report(
             info_status(
                 "Pronunciation rebuilt from Caption."
                 if rebuild
@@ -713,6 +750,7 @@ class TuiBatchItemController:
         rows = actions.editor_controller.pronunciation_rows(
             session.query,
             self.segments(session),
+            prepared_groups=getattr(session, "prepared_english_groups", None),
         )
         grouping_error = actions.editor_controller.grouping_error
         if grouping_error:
@@ -817,6 +855,7 @@ class TuiBatchItemController:
             )
         )
         previous_focus = actions.navigation.focus_key
+        actions.navigation.mark_context_change()
         actions.operations.stop_playback()
         actions.operations.clear_current_take()
         actions.editor_controller.clear_groupings()

@@ -263,10 +263,13 @@ class TuiTests(TuiAppTestCase):
             index for index, key in enumerate(items) if key[0] == "pronunciation"
         ]
         self.assertEqual(
-            items[pronunciation_positions[-1] + 1], ("add_section", None)
+            items[pronunciation_positions[-1] + 1], ("preview", None)
         )
         self.assertEqual(
-            items[pronunciation_positions[-1] + 2], ("generate", None)
+            items[pronunciation_positions[-1] + 2], ("add_section", None)
+        )
+        self.assertEqual(
+            items[pronunciation_positions[-1] + 3], ("generate", None)
         )
         set_navigation_focus(app, ("add_section", None))
         app._handle_key("\n")
@@ -1173,7 +1176,7 @@ class TuiTests(TuiAppTestCase):
         )
 
         app.session.rebuild_error = None
-        app._handle_key("p")
+        app._handle_key("b")
         self.assertEqual(app._editor_controller.editor.kind, "build_confirmation")
 
     def test_caption_apply_failure_preserves_draft_and_remains_editable(self):

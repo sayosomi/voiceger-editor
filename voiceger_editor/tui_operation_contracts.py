@@ -98,6 +98,8 @@ class SessionPreparationCompletedEffect:
     session: UtteranceSession
     rebuild: bool
     error: BaseException | None = None
+    item_id: str | None = None
+    generation_status: Status | None = None
 
 
 @dataclass(frozen=True)

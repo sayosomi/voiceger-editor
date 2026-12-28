@@ -4,6 +4,12 @@ Voiceger Editor lets you edit pronunciation before generating Takes.
 
 Japanese and English use different editing models.
 
+When preparing a Caption, fullwidth Latin letters such as `ＡＩ` and `ｈｅｌｌｏ`
+use Japanese pronunciation. OpenJTalk and the Japanese dictionary determine
+the initial reading, which you can edit. ASCII letters such as `AI` and `hello`
+use English pronunciation. For example, `ＡBｃ` yields Japanese, English and
+Japanese sections while preserving the original text.
+
 ## Japanese pronunciation
 
 Japanese text is converted to a kana reading with pitch-accent information.

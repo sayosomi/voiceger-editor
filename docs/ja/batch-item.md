@@ -24,8 +24,9 @@ Captionの登録と一括生成は [BATCH LIST](batch-list.md)、Takeの生成�
 | `[S] Style` | このCaptionの音声生成に使用するスタイル |
 | `[V] Speed` | このCaptionの音声生成に使用する話速 |
 | `[E] Caption` | ファイル名やTXT出力に使う文章 |
-| `[P] Build pronunciation` | Captionから発音情報を再作成 |
+| `[B] Build pronunciation` | Captionから発音情報を再作成 |
 | `JA` / `EN` | 実際に読み上げる日本語・英語の発音情報 |
+| `[P] Preview` | 現在の発音情報で全文を試聴 |
 | `[A] Add section` | 読み上げるセクションを追加 |
 | `Candidates` | 生成したTakeと、それぞれの生成条件 |
 | `[G] Generate` | Takeを生成・再生成 |
@@ -109,7 +110,13 @@ Candidates
 
 Captionはファイル名やTXT出力に使用する情報として、実際の読み上げ内容とは独立して編集できます。
 
-Caption変更に合わせて読み上げ内容も変更したい場合は、該当するセクションの文章を編集するか、`[P] Build pronunciation` でCaptionから発音情報を再作成してください。
+Caption変更に合わせて読み上げ内容も変更したい場合は、該当するセクションの文章を編集するか、`[B] Build pronunciation` でCaptionから発音情報を再作成してください。
+
+## 読み上げ内容をまとめて試聴する
+
+`BATCH ITEM` で `p` を押すか、最後の発音行の下にある `[P] Preview` を選んでEnterを押します。このCaptionのStyle・Speedとサンプリング設定を使い、変更を反映済みの全セクションを順番に読み上げます。
+
+Captionだけを編集した場合も、現在の発音情報を使います。試聴してもTakeは増えず、候補、採用状態、保存済みファイルはそのままです。
 
 ## セクションを追加する
 
@@ -188,7 +195,11 @@ TXT出力を有効にしてTakeを採用すると、音声ファイルと一緒�
 
 ## 発音情報を再作成する
 
-`[P] Build pronunciation` では、現在のCaptionから発音情報を作り直せます。
+`[B] Build pronunciation` では、現在のCaptionから発音情報を作り直せます。
+
+別のCaptionで音声を生成している間も、発音情報のないCaptionを開くと自動で発音情報を作成します。`B` での再作成もできます。一括生成では、処理が終わったCaptionと一括生成の対象外のCaptionで利用できます。
+
+Takeの保存中は、保存が終わってから発音情報を作成してください。英語の発音処理では、Voicegerが処理中のTakeの生成が終わるまで待つことがあります。
 
 **日本語と英語の自動判定**
 

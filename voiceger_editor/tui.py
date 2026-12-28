@@ -697,6 +697,8 @@ class TuiApp:
             elif isinstance(effect, SessionPreparationCompletedEffect):
                 self._batch_item_controller.complete_preparation(
                     effect.session,
+                    item_id=effect.item_id,
+                    generation_status=effect.generation_status,
                     rebuild=effect.rebuild,
                     error=effect.error,
                     bindings=self._batch_item_bindings,

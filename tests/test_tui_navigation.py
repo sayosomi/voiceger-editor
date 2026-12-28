@@ -4,6 +4,7 @@ from voiceger_editor.tui_navigation import (
     AcceptCandidate,
     AddSectionEditor,
     BuildPronunciation,
+    PreviewUtterance,
     ClearAdjustmentFeedback,
     DeleteCaption,
     EditPronunciationItem,
@@ -60,6 +61,7 @@ class TuiNavigationTests(unittest.TestCase):
                 ("pronunciation", 1),
                 ("pronunciation", 2),
                 ("pronunciation", 3),
+                ("preview", None),
                 ("add_section", None),
                 ("candidate", 5),
                 ("candidate", 2),
@@ -110,6 +112,7 @@ class TuiNavigationTests(unittest.TestCase):
                 ("caption", None),
                 ("build_pronunciation", None),
                 ("pronunciation", 0),
+                ("preview", None),
                 ("add_section", None),
                 ("candidate", 5),
                 ("generate", None),
@@ -136,16 +139,21 @@ class TuiNavigationTests(unittest.TestCase):
         self.assertEqual(
             self.navigation.move(state, 1), (ClearAdjustmentFeedback(),)
         )
-        self.assertEqual(self.navigation.focus_key, ("add_section", None))
+        self.assertEqual(self.navigation.focus_key, ("preview", None))
         self.assertEqual(
             self.navigation.move(state, 1), (ClearAdjustmentFeedback(),)
         )
+        self.assertEqual(self.navigation.focus_key, ("add_section", None))
+        self.navigation.move(state, -1)
+        self.assertEqual(self.navigation.focus_key, ("preview", None))
+        self.navigation.move(state, 1)
+        self.navigation.move(state, 1)
         self.assertEqual(self.navigation.focus_key, ("generate", None))
         self.navigation.focus_key = ("pronunciation", 1)
         self.assertEqual(
             self.navigation.move_section(state, 1), (ClearAdjustmentFeedback(),)
         )
-        self.assertEqual(self.navigation.focus_key, ("add_section", None))
+        self.assertEqual(self.navigation.focus_key, ("preview", None))
 
     def test_up_and_down_clamp_at_endpoints_without_navigation_side_effects(self):
         state = context(has_session=False)
@@ -189,7 +197,7 @@ class TuiNavigationTests(unittest.TestCase):
         self.assertEqual(
             self.navigation.move_section(state, 1), (ClearAdjustmentFeedback(),)
         )
-        self.assertEqual(self.navigation.focus_key, ("add_section", None))
+        self.assertEqual(self.navigation.focus_key, ("preview", None))
         self.navigation.focus_key = ("pronunciation", 3)
         self.assertEqual(
             self.navigation.move_section(state, -1), (ClearAdjustmentFeedback(),)
@@ -266,6 +274,7 @@ class TuiNavigationTests(unittest.TestCase):
         mappings = (
             (("caption", None), OpenCaptionEditor()),
             (("pronunciation", 1), EditPronunciationItem(1)),
+            (("preview", None), PreviewUtterance()),
             (("add_section", None), AddSectionEditor()),
             (("generate", None), StartGeneration()),
             (("build_pronunciation", None), BuildPronunciation()),
@@ -292,6 +301,7 @@ class TuiNavigationTests(unittest.TestCase):
     def test_direct_main_actions_share_focused_activation_semantics(self):
         for focus_key in (
             ("build_pronunciation", None),
+            ("preview", None),
             ("add_section", None),
             ("generate", None),
             ("delete_caption", None),

@@ -82,10 +82,13 @@ def _finish_protected_shrink(
 
 
 @dataclass(frozen=True)
-class _TakeSave:
-    item_id: str
-    number: int
+class _CaptionWork:
+    """One deferred save or pronunciation request, independent of synthesis."""
+
+    operation: str
+    item_id: str | None
     worker: Thread
+    number: int | None = None
 
 
 class TuiOperations:
@@ -113,7 +116,7 @@ class TuiOperations:
         )
         self.events: queue.Queue[Any] = queue.Queue()
         self.worker: Thread | None = None
-        self._save: _TakeSave | None = None
+        self._caption_work: _CaptionWork | None = None
         self._finished_batch_items: set[str] = set()
         self.worker_operation: str | None = None
         self.worker_target: int | None = None
@@ -385,6 +388,7 @@ class TuiOperations:
         *,
         adapter: VoicegerAdapter | None = None,
         settings: Settings | None = None,
+        item_id: str | None = None,
     ) -> tuple[OperationEffect, ...]:
         """Synthesize one fixed transient query on the background worker."""
 
@@ -411,13 +415,17 @@ class TuiOperations:
         self.busy = True
         self.worker_operation = "preview"
         self.worker_target = None
-        self._owned_item_ids = frozenset()
+        self._worker_item_id = item_id
+        self._owned_item_ids = (
+            frozenset({item_id}) if item_id is not None else frozenset()
+        )
         self.worker_error = None
         self.operation_completed = 0
         self.operation_total = 1
 
         work = make_preview_work(
             session, query_snapshot, emit_event=self.events.put,
+            use_session_sampling=item_id is not None,
         )
 
         self.worker = Thread(
@@ -437,29 +445,24 @@ class TuiOperations:
     ) -> tuple[OperationEffect, ...]:
         """Prepare one session after an in-progress Status has rendered."""
 
-        conflict = self.resource_conflict_status("Pronunciation preparation")
+        conflict = self.resource_conflict_status(
+            "Pronunciation preparation", independent_item_id=item_id,
+        )
         if conflict is not None:
             return (UpdateStatusEffect(conflict),)
         if not rebuild and session.is_prepared:
             return ()
 
-        self.busy = True
-        self.worker_operation = "prepare"
-        self.worker_target = None
-        self._owned_item_ids = (
-            frozenset({item_id}) if item_id is not None else frozenset()
-        )
-        self.worker_error = None
-        self.operation_completed = 0
-        self.operation_total = 1
-        self._cancellation_event = None
-        self.cancellation_requested = False
-
         work = make_preparation_work(
             session, rebuild=rebuild, emit_event=self.events.put,
         )
 
-        self._pending_worker = (work, "voiceger-tui-pronunciation")
+        self._caption_work = _CaptionWork(
+            "prepare", item_id,
+            Thread(target=work, name="voiceger-tui-pronunciation", daemon=True),
+        )
+        if not self.generation_slot_busy:
+            self._set_caption_work_or_idle()
         return (
             UpdateStatusEffect(
                 "Rebuilding pronunciation…"
@@ -507,8 +510,8 @@ class TuiOperations:
     def start_pending_worker(self) -> None:
         """Start work deferred until its in-progress Status has been rendered."""
 
-        if self._save is not None and self._save.worker.ident is None:
-            self._save.worker.start()
+        if self._caption_work is not None and self._caption_work.worker.ident is None:
+            self._caption_work.worker.start()
         pending = self._pending_worker
         if pending is None:
             return
@@ -675,8 +678,8 @@ class TuiOperations:
 
         if not self.busy:
             return frozenset()
-        if self._save is not None:
-            return self._owned_item_ids | {self._save.item_id}
+        if self._caption_work is not None and self._caption_work.item_id is not None:
+            return self._owned_item_ids | {self._caption_work.item_id}
         return self._owned_item_ids
 
     def owns_item(self, item_id: str | None) -> bool:
@@ -684,13 +687,21 @@ class TuiOperations:
 
         return item_id is not None and item_id in self.owned_item_ids
 
-    def resource_conflict_status(self, action: str) -> Status | None:
-        """Explain why an action needing the shared worker cannot start."""
+    def resource_conflict_status(
+        self, action: str, *, independent_item_id: str | None = None,
+    ) -> Status | None:
+        """Only independent Caption work can share time with Take generation."""
 
         return self._conflict_policy.resource_conflict_status(
             action,
             busy=self.busy,
             operation=self.worker_operation,
+            independent_item_id=independent_item_id,
+            caption_operation=self._caption_work.operation if self._caption_work else None,
+            generation_item_ids=(
+                self._owned_item_ids - self._finished_batch_items
+                if self.generation_slot_busy and self._owned_item_ids else None
+            ),
         )
 
     def item_mutation_conflict_status(
@@ -699,18 +710,24 @@ class TuiOperations:
         item_id: str | None,
         *,
         action: str,
+        allow_finished_generation: bool = False,
     ) -> Status | None:
         """Explain a mutation conflict for one operation-owned Caption item."""
+
+        caption_work = self._caption_work
+        if caption_work is not None and item_id == caption_work.item_id:
+            operation = caption_work.operation
+        elif allow_finished_generation and item_id in self._finished_batch_items:
+            return None
+        else:
+            operation = self.worker_operation
 
         return self._conflict_policy.item_mutation_conflict_status(
             batch,
             item_id,
             action=action,
             owned_item_ids=self.owned_item_ids,
-            operation=(
-                "accept" if self._save is not None and item_id == self._save.item_id
-                else self.worker_operation
-            ),
+            operation=operation,
         )
 
     def settings_change_conflict_status(
@@ -722,7 +739,7 @@ class TuiOperations:
         return self._conflict_policy.settings_change_conflict_status(
             changed_names,
             busy=self.busy,
-            operation="accept" if self._save is not None else self.worker_operation,
+            operation=self._caption_work.operation if self._caption_work else self.worker_operation,
         )
 
     def generation_conflict_status(
@@ -802,7 +819,14 @@ class TuiOperations:
         batch: CaptionBatch | None = None,
     ) -> tuple[OperationEffect, ...]:
         effects: list[OperationEffect] = []
-        concurrent_save = self._save is not None and self.generation_slot_busy
+        concurrent_caption_work = self._caption_work is not None and self.generation_slot_busy
+        worker_item_visible = (
+            batch is None or self._worker_item_id is None
+            or any(
+                item.item_id == self._worker_item_id and item.session is session
+                for item in batch.items
+            )
+        )
 
         def caption_label(item_id: str | None) -> str | None:
             if batch is None or item_id is None:
@@ -817,11 +841,13 @@ class TuiOperations:
             try:
                 event = self.events.get_nowait()
             except queue.Empty:
-                if concurrent_save:
+                if concurrent_caption_work:
                     return combine_concurrent_outcomes(effects)
                 return tuple(effects)
 
-            if self._consume_preview_event(event, effects):
+            if self._consume_preview_event(
+                event, effects, visible=worker_item_visible and not exit_requested,
+            ):
                 continue
             if self._consume_completion_event(event, effects):
                 continue
@@ -834,6 +860,7 @@ class TuiOperations:
             self._consume_generation_event(
                 event,
                 effects,
+                generation_visible=worker_item_visible,
                 navigation_revision=navigation_revision,
                 pronunciation_index=pronunciation_index,
                 exit_requested=exit_requested,
@@ -844,7 +871,11 @@ class TuiOperations:
         self,
         event: Any,
         effects: list[OperationEffect],
+        *,
+        visible: bool,
     ) -> bool:
+        if not visible and isinstance(event, (PreviewReadyEvent, PreviewFailedEvent)):
+            return True
         if isinstance(event, PreviewReadyEvent):
             self.operation_completed = 1
             effects.append(PlayPreviewEffect(event.audio, event.sampling_rate))
@@ -874,9 +905,13 @@ class TuiOperations:
         effects: list[OperationEffect],
     ) -> bool:
         if isinstance(event, SessionPreparationCompletedEvent):
-            self._finish_deferred_operation(event.error)
+            item_id = self._caption_work.item_id if self._caption_work else None
+            self._caption_work = None
+            if self.worker_operation == "prepare":
+                self._finish_deferred_operation(event.error)
             effects.append(
                 SessionPreparationCompletedEffect(
+                    item_id=item_id,
                     session=event.session,
                     rebuild=event.rebuild,
                     error=event.error,
@@ -894,7 +929,7 @@ class TuiOperations:
             )
             return True
         if isinstance(event, TakeAcceptanceCompletedEvent):
-            self._save = None
+            self._caption_work = None
             if self.worker_operation == "accept":
                 self._finish_deferred_operation(event.error)
             if event.error is None:
@@ -995,11 +1030,20 @@ class TuiOperations:
         event: Any,
         effects: list[OperationEffect],
         *,
+        generation_visible: bool,
         navigation_revision: int,
         pronunciation_index: int,
         exit_requested: bool,
         caption_label: Callable[[str | None], str | None],
     ) -> None:
+        def discard_initial_candidates() -> None:
+            if generation_visible:
+                effects.append(StopPlaybackEffect())
+            effects.append(DiscardInitialBatchEffect(self._worker_item_id))
+            if generation_visible:
+                self.current_take = None
+                effects.append(FocusEffect(("pronunciation", pronunciation_index)))
+
         # Accept legacy tuple events from direct callers while worker builders
         # use explicit event contracts for the single authoritative queue.
         if isinstance(event, GenerationCandidateEvent):
@@ -1021,7 +1065,8 @@ class TuiOperations:
 
             if operation == "initial":
                 if (
-                    self.operation_completed == 1
+                    generation_visible
+                    and self.operation_completed == 1
                     and navigation_revision == self.operation_focus_revision
                 ):
                     self.current_take = value.number
@@ -1035,7 +1080,8 @@ class TuiOperations:
                     )
                 )
                 if (
-                    value.number == self.worker_target
+                    generation_visible
+                    and value.number == self.worker_target
                     and self.current_take == value.number
                 ):
                     effects.append(PlayTakeEffect(value.number))
@@ -1046,7 +1092,7 @@ class TuiOperations:
                         item_id=self._worker_item_id,
                     )
                 )
-                if value.number == self.current_take:
+                if generation_visible and value.number == self.current_take:
                     effects.append(PlayTakeEffect(value.number))
             return
 
@@ -1063,10 +1109,7 @@ class TuiOperations:
                 self.worker_operation == "initial"
                 and not self.cancellation_requested
             ):
-                effects.append(StopPlaybackEffect())
-                effects.append(DiscardInitialBatchEffect(self._worker_item_id))
-                self.current_take = None
-                effects.append(FocusEffect(("pronunciation", pronunciation_index)))
+                discard_initial_candidates()
             if (
                 self.worker_operation in {"initial", "regenerate_all"}
                 and self._worker_item_id is not None
@@ -1100,10 +1143,7 @@ class TuiOperations:
             exit_requested=exit_requested,
         )
         if cancelled and operation == "initial" and self.operation_completed == 0:
-            effects.append(StopPlaybackEffect())
-            effects.append(DiscardInitialBatchEffect(self._worker_item_id))
-            self.current_take = None
-            effects.append(FocusEffect(("pronunciation", pronunciation_index)))
+            discard_initial_candidates()
         if status is not None:
             effects.append(UpdateStatusEffect(status))
         if (
@@ -1132,7 +1172,7 @@ class TuiOperations:
                         "failed",
                     )
                 )
-        self._set_save_or_idle()
+        self._set_caption_work_or_idle()
         self._worker_item_id = None
         self._owned_item_ids = frozenset()
         self._finished_batch_items.clear()
@@ -1206,13 +1246,13 @@ class TuiOperations:
     def clear_current_take(self) -> None:
         self._playback.clear_current_take()
 
-    def _set_save_or_idle(self) -> None:
-        """Expose a standalone save when no synthesis owns the progress fields."""
+    def _set_caption_work_or_idle(self) -> None:
+        """Expose remaining Caption work when synthesis no longer owns progress."""
 
-        self.busy = self._save is not None
-        self.worker_operation = "accept" if self._save else None
-        self.worker_target = self._save.number if self._save else None
-        if self._save is not None:
+        self.busy = self._caption_work is not None
+        self.worker_operation = self._caption_work.operation if self._caption_work else None
+        self.worker_target = self._caption_work.number if self._caption_work else None
+        if self._caption_work is not None:
             self.worker_error = None
             self.operation_completed = 0
             self.operation_total = 1
@@ -1227,16 +1267,8 @@ class TuiOperations:
     ) -> tuple[OperationEffect, ...]:
         if session is None:
             return ()
-        conflict = self._conflict_policy.save_conflict_status(
-            number,
-            busy=self.busy,
-            operation=self.worker_operation,
-            saving=self._save is not None,
-            generation_item_ids=(
-                self._owned_item_ids - self._finished_batch_items
-                if self.generation_slot_busy and self._owned_item_ids else None
-            ),
-            item_id=item_id,
+        conflict = self.resource_conflict_status(
+            f"Save Take {number}", independent_item_id=item_id,
         )
         if conflict is not None:
             return (UpdateStatusEffect(conflict),)
@@ -1249,17 +1281,18 @@ class TuiOperations:
             emit_event=self.events.put,
             event_factory=TakeAcceptanceCompletedEvent,
         )
-        self._save = _TakeSave(
-            item_id, number,
+        self._caption_work = _CaptionWork(
+            "accept", item_id,
             Thread(target=work, name="voiceger-tui-acceptance", daemon=True),
+            number=number,
         )
         if not self.generation_slot_busy:
-            self._set_save_or_idle()
+            self._set_caption_work_or_idle()
         return (UpdateStatusEffect(f"Saving Take {number}…"),)
 
     def join_worker(self) -> None:
         self.start_pending_worker()
-        for worker in (self.worker, self._save.worker if self._save else None):
+        for worker in (self.worker, self._caption_work.worker if self._caption_work else None):
             if worker is None or worker.ident is None:
                 continue
             while worker.is_alive():
@@ -1269,8 +1302,8 @@ class TuiOperations:
                     self.request_batch_cancellation()
 
     def worker_is_alive(self) -> bool:
-        if self._save is not None:
-            if self._save.worker.ident is None or self._save.worker.is_alive():
+        if self._caption_work is not None:
+            if self._caption_work.worker.ident is None or self._caption_work.worker.is_alive():
                 return True
         return self._pending_worker is not None or (
             self.worker is not None and self.worker.is_alive()

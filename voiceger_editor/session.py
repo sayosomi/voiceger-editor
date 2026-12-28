@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
-from typing import Any, Iterator
+from types import MappingProxyType
+from typing import Any, Iterator, Mapping
 
 from .mixed_language import build_mixed_audio_query, japanese_dictionary_pitch_options
 from .output import SavedOutput
@@ -14,6 +15,9 @@ from .synthesis import synthesize_audio_query
 from .takes import TakeBatch, TakeCandidate
 from .voiceger_adapter import VoicegerAdapter
 from .voicevox_api_models import AudioQuery
+
+
+EnglishWordGroups = tuple[tuple[str, tuple[str, ...]], ...]
 
 
 def _validate_caption(caption: str) -> None:
@@ -37,9 +41,8 @@ def _validate_query(query: AudioQuery) -> None:
         raise TypeError("query must be an AudioQuery instance")
 
 
-_PREVIEW_TOP_K = 1
-_PREVIEW_TOP_P = 1.0
-_PREVIEW_TEMPERATURE = 1.0
+_EDITOR_PREVIEW_SAMPLING = (1, 1.0, 1.0)
+_PreviewCacheKey = tuple[str, int, str, str, str, str, tuple[int, float, float]]
 
 
 def _preview_cache_key(
@@ -47,7 +50,8 @@ def _preview_cache_key(
     adapter: VoicegerAdapter,
     query: AudioQuery,
     style: VoicegerStyle,
-) -> tuple[str, int, str, str, str, str]:
+    sampling: tuple[int, float, float],
+) -> _PreviewCacheKey:
     serialized_query = json.dumps(
         query.model_dump(mode="json"),
         ensure_ascii=False,
@@ -62,6 +66,7 @@ def _preview_cache_key(
         style.filename,
         style.prompt_text,
         str(style.reference_path(adapter.voiceger_root)),
+        sampling,
     )
 
 
@@ -87,6 +92,7 @@ class UtteranceSession:
         self._adapter = adapter
         self._caption = caption
         self._query: AudioQuery | None = None
+        self._prepared_english_groups: dict[str, EnglishWordGroups] = {}
         self._pure_japanese_utterance_text = None
         if query is not None:
             owned_query = deepcopy(query)
@@ -103,10 +109,7 @@ class UtteranceSession:
         self._settings = settings
         self._style = style
         self._active_batch: TakeBatch | None = None
-        self._preview_cache: dict[
-            tuple[str, int, str, str, str, str],
-            dict[str, Any],
-        ] = {}
+        self._preview_cache: dict[_PreviewCacheKey, dict[str, Any]] = {}
         self._utterance_manually_edited = False
 
     @classmethod
@@ -248,17 +251,33 @@ class UtteranceSession:
             actual_pure_japanese_text = None
 
         self.discard_takes()
+        self._prepared_english_groups = {}
         self._query = replacement
         self._pure_japanese_utterance_text = actual_pure_japanese_text
         self._utterance_manually_edited = True
 
-    def prepare_from_caption(self) -> None:
+    @property
+    def prepared_english_groups(self) -> Mapping[str, EnglishWordGroups]:
+        """Word boundaries from the last preparation, outside the durable query."""
+
+        return MappingProxyType(self._prepared_english_groups)
+
+    def prepare_from_caption(self, *, retain_english_groups: bool = False) -> None:
         """Prepare and atomically install a fresh complete query from Caption."""
+
+        word_groups: dict[str, EnglishWordGroups] = {}
+
+        def grouped_phonemes(text: str) -> list[str]:
+            if text not in word_groups:
+                word_groups[text] = self._adapter.english_word_phoneme_groups(text)
+            return [phone for _, phones in word_groups[text] for phone in phones]
 
         self._adapter.ensure_japanese_dictionary_active()
         replacement_query = build_mixed_audio_query(
             self._caption,
-            english_g2p=self._adapter.english_phonemes,
+            english_g2p=(
+                grouped_phonemes if retain_english_groups else self._adapter.english_phonemes
+            ),
             output_sampling_rate=32000,
             **japanese_dictionary_pitch_options(self._adapter),
         )
@@ -270,6 +289,7 @@ class UtteranceSession:
         )
 
         self.discard_takes()
+        self._prepared_english_groups = word_groups
         self._query = replacement_query
         self._pure_japanese_utterance_text = pure_japanese_text
         self._utterance_manually_edited = False
@@ -361,31 +381,40 @@ class UtteranceSession:
         self._style = style
         self._query = replacement_query
 
-    def preview_synthesis(self, query: AudioQuery) -> dict[str, Any]:
-        """Synthesize or reuse a transient deterministic Preview result."""
+    def preview_synthesis(
+        self, query: AudioQuery, *, use_session_sampling: bool = False,
+    ) -> dict[str, Any]:
+        """Preview an utterance with item sampling or a deterministic editor draft."""
 
         _validate_query(query)
         self._require_prepared_query()
         query_snapshot = AudioQuery.model_validate(query.model_dump())
         style_snapshot = deepcopy(self._style)
         adapter = self._adapter
-        query_snapshot.speedScale = self._settings.speed
+        settings = self._settings
+        query_snapshot.speedScale = settings.speed
+        sampling = (
+            (settings.top_k, settings.top_p, settings.temperature)
+            if use_session_sampling else _EDITOR_PREVIEW_SAMPLING
+        )
         cache_key = _preview_cache_key(
             adapter=adapter,
             query=query_snapshot,
             style=style_snapshot,
+            sampling=sampling,
         )
         cached = self._preview_cache.get(cache_key)
         if cached is not None:
             return dict(cached)
 
+        top_k, top_p, temperature = sampling
         result = synthesize_audio_query(
             adapter=adapter,
             query=query_snapshot,
             style=style_snapshot,
-            top_k=_PREVIEW_TOP_K,
-            top_p=_PREVIEW_TOP_P,
-            temperature=_PREVIEW_TEMPERATURE,
+            top_k=top_k,
+            top_p=top_p,
+            temperature=temperature,
         )
         self._preview_cache[cache_key] = dict(result)
         return dict(result)

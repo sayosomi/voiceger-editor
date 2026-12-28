@@ -1,7 +1,7 @@
 import curses
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from voiceger_editor.caption_batch import CaptionBatch
 from voiceger_editor.tui_output_path import BeginOutputPathEditIntent
@@ -615,12 +615,222 @@ class TuiBatchControllerTests(unittest.TestCase):
         self.assertEqual(controller.handle_key("a"), (AddCaptions(),))
 
 
-from threading import Event
+from threading import Event, current_thread, main_thread
 from voiceger_editor.caption_batch import CaptionBatchItem
+from voiceger_editor.session import UtteranceSession
 from voiceger_editor.tui_status import StatusKind, warning_status
 from tests.tui_app_test_support import TuiAppTestCase, FakeScreen, FakeSession as AppFakeSession, candidate, focus_candidate, mixed_query
 
 class TuiBatchIntegrationTests(TuiAppTestCase):
+    def test_prepared_english_groups_do_not_reenter_voiceger_on_ui_thread(self):
+        app = self.make_app(query=mixed_query())
+        ops = app._operations
+        release = Event()
+
+        def generate():
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            yield candidate(1)
+
+        def analyze(text):
+            if current_thread() is main_thread():
+                raise AssertionError("UI would wait for the Voiceger synthesis lock")
+            return (("hello", ("HH", "AH0")), ("world", ("W", "ER1", "L", "D")))
+
+        with patch("voiceger_editor.session.get_style"):
+            target = UtteranceSession.from_caption(
+                adapter=app.adapter, caption="hello world", settings=app.settings,
+            )
+        app._batch.batch.add_item(CaptionBatchItem(target))
+        app.session.generate_takes = generate
+        self.addCleanup(ops.join_worker)
+        self.addCleanup(release.set)
+        app._handle_key("g")
+        app.adapter.english_word_phoneme_groups.reset_mock()
+        app.adapter.english_word_phoneme_groups.side_effect = analyze
+        app._handle_key("]")
+        ops.start_pending_worker()
+        ops._caption_work.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(app._status, "Pronunciation prepared.")
+        app._editor_controller.clear_groupings()
+        self.assertEqual(len(app._pronunciation_rows()), 2)
+        self.assertTrue(ops.generation_slot_busy)
+        app.adapter.english_word_phoneme_groups.assert_called_once_with("hello world")
+
+    def test_generation_failure_does_not_move_focus_on_newly_prepared_caption(self):
+        app = self.make_app(query=mixed_query())
+        generating = app.session
+        target = AppFakeSession(query=mixed_query())
+        target.caption = "雨hello"
+        target.is_prepared = False
+        app._batch.batch.add_item(CaptionBatchItem(target))
+        ops = app._operations
+        release = Event()
+
+        def generate():
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            raise RuntimeError("synthesis failed")
+
+        generating.generate_takes = lambda: iter(generate, None)
+        self.addCleanup(ops.join_worker)
+        self.addCleanup(release.set)
+        app._handle_key("g")
+        app._handle_key("]")
+        self.assertEqual(app._status, "Preparing pronunciation…")
+        ops.start_pending_worker()
+        ops._caption_work.worker.join(timeout=2)
+        app._consume_events()
+        self.assertTrue(target.is_prepared)
+        app._handle_key("s")
+        self.assertEqual(app._navigation.focus_key, ("item_style", None))
+        release.set()
+        ops.join_worker()
+        app._consume_events()
+        self.assertIn("Caption 1 generation failed: synthesis failed", app._status)
+        self.assertEqual(app._navigation.focus_key, ("item_style", None))
+        self.assertEqual(generating.discard_calls, 1)
+        self.assertEqual(target.discard_calls, 0)
+
+    def test_rebuild_failure_and_generation_completion_share_status_in_either_order(self):
+        for prepare_first in (False, True):
+            with self.subTest(prepare_first=prepare_first):
+                app = self.make_app(query=mixed_query(), candidates=(candidate(1),))
+                app.session.rebuild_error = RuntimeError("analysis failed")
+                reviewed = app._batch.batch.items[0]
+                reviewed.mark_accepted(1)
+                generating = app._batch.batch.add_item(CaptionBatchItem(AppFakeSession()))
+                release = Event()
+
+                def generate():
+                    if not release.wait(timeout=5):
+                        raise RuntimeError("generation was not released")
+                    yield from (candidate(n) for n in range(1, app.settings.take_count + 1))
+
+                generating.session.generate_takes = generate
+                ops = app._operations
+                ops.play_take = Mock(return_value=())
+                self.addCleanup(ops.join_worker)
+                self.addCleanup(release.set)
+                app._handle_key("]")
+                app._handle_key("g")
+                app._handle_key("[")
+                app._handle_key("b")
+                self.assertEqual(app._status, "Rebuilding pronunciation…")
+                if prepare_first:
+                    ops.start_pending_worker()
+                    ops._caption_work.worker.join(timeout=2)
+                    self.assertFalse(ops._caption_work.worker.is_alive())
+                release.set()
+                ops.worker.join(timeout=2)
+                self.assertFalse(ops.worker.is_alive())
+                ops.join_worker()
+                app._consume_events()
+                self.assertIs(app._status.kind, StatusKind.ERROR)
+                self.assertTrue(app._status.startswith("Pronunciation was not rebuilt: analysis failed"))
+                self.assertIn("Caption 2 generation finished", app._status)
+                self.assertTrue(reviewed.is_take_accepted(1))
+                self.assertEqual(reviewed.session.candidates, (candidate(1),))
+                self.assertFalse(ops.busy)
+
+    def test_generation_ends_while_rebuild_is_pending_after_caption_switch(self):
+        app = self.make_app(query=mixed_query(), candidates=(candidate(1),))
+        reviewed = app._batch.batch.items[0]
+        reviewed.mark_accepted(1)
+        reviewed.set_generation_outcome("completed")
+        generating = app._batch.batch.add_item(CaptionBatchItem(AppFakeSession()))
+        generating.session.generate_takes = lambda: (
+            candidate(n) for n in range(1, app.settings.take_count + 1)
+        )
+        ops = app._operations
+        self.addCleanup(ops.join_worker)
+        ops.play_take = Mock(return_value=())
+        app._handle_key("]")
+        app._handle_key("g")
+        app._handle_key("[")
+        app._handle_key("b")
+        app._handle_key("]")
+        self.assertIs(app.session, generating.session)
+        focus = app._navigation.focus_key
+        ops.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(ops.worker_operation, "prepare")
+        self.assertTrue(ops.worker_is_alive())
+        self.assertEqual(ops.owned_item_ids, {reviewed.item_id})
+        self.assertIn("Finishing pronunciation preparation", ops.request_shutdown()[0].status)
+        ops.join_worker()
+        app._consume_events()
+        self.assertFalse(ops.busy)
+        self.assertFalse(reviewed.is_accepted)
+        self.assertIsNone(reviewed.generation_outcome)
+        self.assertEqual(generating.generation_outcome, "completed")
+        self.assertEqual(app._navigation.focus_key, focus)
+
+    def test_open_and_rebuild_pronunciation_while_another_caption_generates(self):
+        app = self.make_app(query=mixed_query())
+        generating = app._batch.batch.items[0]
+        target = AppFakeSession(query=mixed_query())
+        target.caption = "雨hello"
+        target.is_prepared = False
+        other = app._batch.batch.add_item(CaptionBatchItem(target))
+        ops = app._operations
+        started, release = Event(), Event()
+
+        def generate():
+            started.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            yield candidate(1)
+
+        generating.session.generate_takes = generate
+        self.addCleanup(ops.join_worker)
+        self.addCleanup(release.set)
+        app._handle_key("g")
+        self.assertTrue(started.wait(timeout=2))
+        progress = ops.background_operation_progress
+        app._handle_key("\x1b")
+        app._handle_key("2")
+        self.assertIs(app.session, target)
+        self.assertEqual(app._status, "Preparing pronunciation…")
+        self.assertFalse(target.is_prepared)
+        self.assertEqual(ops.owned_item_ids, {generating.item_id, other.item_id})
+        app._handle_key("b")
+        self.assertIn("being prepared", app._status)
+        ops.start_pending_worker()
+        ops._caption_work.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(app._status, "Pronunciation prepared.")
+        self.assertEqual(app._navigation.focus_key, ("pronunciation", 0))
+        self.assertEqual(ops.background_operation_progress, progress)
+        self.assertEqual(ops.owned_item_ids, {generating.item_id})
+
+        target.utterance_manually_edited = True
+        target.candidates = (candidate(1),)
+        other.mark_accepted(1)
+        other.set_generation_outcome("completed")
+        app._handle_key("b")
+        self.assertEqual(app._editor_controller.editor.kind, "build_confirmation")
+        self.assertEqual(target.build_calls, 1)
+        app._handle_key("r")
+        self.assertEqual(app._status, "Rebuilding pronunciation…")
+        ops.start_pending_worker()
+        ops._caption_work.worker.join(timeout=2)
+        app._consume_events()
+        self.assertEqual(app._status, "Pronunciation rebuilt from Caption.")
+        self.assertEqual(target.build_calls, 2)
+        self.assertFalse(other.is_accepted)
+        self.assertIsNone(other.generation_outcome)
+        self.assertEqual(ops.background_operation_progress, progress)
+        app._handle_key("\x03")
+        self.assertTrue(ops.cancellation_requested)
+        release.set()
+        ops.join_worker()
+        app._consume_events()
+        self.assertFalse(ops.busy)
+        self.assertEqual(generating.generation_outcome, "cancelled")
+        self.assertIs(app.session, target)
+
     def test_same_poll_save_error_stays_visible_in_both_completion_orders(self):
         for save_first in (True, False):
             with self.subTest(save_first=save_first):
@@ -648,8 +858,8 @@ class TuiBatchIntegrationTests(TuiAppTestCase):
                 app._handle_key("\n")
                 if save_first:
                     ops.start_pending_worker()
-                    ops._save.worker.join(timeout=2)
-                    self.assertFalse(ops._save.worker.is_alive())
+                    ops._caption_work.worker.join(timeout=2)
+                    self.assertFalse(ops._caption_work.worker.is_alive())
                 release.set()
                 ops.worker.join(timeout=2)
                 self.assertFalse(ops.worker.is_alive())
@@ -695,7 +905,7 @@ class TuiBatchIntegrationTests(TuiAppTestCase):
         self.assertIn("a Take is being saved", app._status)
 
         operations.start_pending_worker()
-        operations._save.worker.join(timeout=2)
+        operations._caption_work.worker.join(timeout=2)
         app._consume_events()
         self.assertEqual(reviewed.session.accept_calls, [18])
         self.assertEqual(reviewed.accepted_take_numbers, {18})

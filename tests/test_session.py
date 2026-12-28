@@ -169,7 +169,7 @@ class FakeTakeBatch:
         self._candidates.clear()
 
 
-class UtteranceSessionTests(unittest.TestCase):
+class SessionTestCase(unittest.TestCase):
     def setUp(self):
         FakeTakeBatch.instances = []
         self.adapter = FakeAdapter()
@@ -213,52 +213,8 @@ class UtteranceSessionTests(unittest.TestCase):
             session.generate_takes()
         return FakeTakeBatch.instances[-1]
 
-    def test_constructor_validates_source_and_defensively_copies_query(self):
-        for source in (None, 1, "", " \t ", "line one\nline two", "line\rtwo"):
-            with self.subTest(source=source):
-                with patch(
-                    "voiceger_editor.session.get_style",
-                    return_value=self.style,
-                ):
-                    with self.assertRaises((TypeError, ValueError)):
-                        UtteranceSession(
-                            adapter=self.adapter,
-                            caption=source,
-                            query=_query(),
-                            settings=self.settings,
-                        )
 
-        supplied = _query(mora_text="元")
-        session = self.make_session(query=supplied)
-        supplied.accent_phrases[0].moras[0].text = "変更後"
-
-        self.assertEqual(session.caption, "  exact source  ")
-        self.assertEqual(session.query.accent_phrases[0].moras[0].text, "元")
-
-    def test_constructor_requires_settings_instance(self):
-        with patch(
-            "voiceger_editor.session.get_style",
-            return_value=self.style,
-        ):
-            with self.assertRaisesRegex(TypeError, "Settings instance"):
-                UtteranceSession(
-                    adapter=self.adapter,
-                    caption="text",
-                    query=_query(),
-                    settings=object(),
-                )
-
-    def test_settings_speed_owns_query_speed_and_query_property_is_defensive(self):
-        session = self.make_session(query=_query(speed_scale=0.5))
-
-        self.assertEqual(session.query.speedScale, self.settings.speed)
-        externally_edited = session.query
-        externally_edited.speedScale = 2.0
-        externally_edited.accent_phrases[0].moras[0].text = "外部編集"
-
-        self.assertEqual(session.query.speedScale, self.settings.speed)
-        self.assertEqual(session.query.accent_phrases[0].moras[0].text, "ア")
-
+class SessionPreparationTests(SessionTestCase):
     def test_from_caption_is_lightweight_until_explicit_preparation(self):
         with patch(
             "voiceger_editor.session.get_style",
@@ -323,6 +279,75 @@ class UtteranceSessionTests(unittest.TestCase):
             english_g2p=self.adapter.english_phonemes,
             output_sampling_rate=32000,
         )
+
+    def test_english_groups_follow_successful_preparation_and_stay_out_of_query(self):
+        session = self.make_session(caption="record")
+        noun = (("record", ("R", "EH1", "K", "ER0", "D")),)
+        verb = (("record", ("R", "IH0", "K", "AO1", "R", "D")),)
+        self.adapter.english_word_phoneme_groups = Mock(
+            side_effect=[noun, RuntimeError("G2P failed"), verb],
+        )
+        session.prepare_from_caption(retain_english_groups=True)
+        initial = session.query
+        self.assertEqual(session.prepared_english_groups["record"], noun)
+        self.assertEqual(initial.voicegerSegments[0].phonemes, list(noun[0][1]))
+        self.assertIsNone(initial.voicegerSegments[0].englishGroups)
+        with self.assertRaisesRegex(RuntimeError, "G2P failed"):
+            session.prepare_from_caption(retain_english_groups=True)
+        self.assertEqual(session.query, initial)
+        self.assertEqual(session.prepared_english_groups["record"], noun)
+        session.prepare_from_caption(retain_english_groups=True)
+        self.assertEqual(session.prepared_english_groups["record"], verb)
+        session.replace_query(initial)
+        self.assertFalse(session.prepared_english_groups)
+
+
+class UtteranceSessionTests(SessionTestCase):
+    def test_constructor_validates_source_and_defensively_copies_query(self):
+        for source in (None, 1, "", " \t ", "line one\nline two", "line\rtwo"):
+            with self.subTest(source=source):
+                with patch(
+                    "voiceger_editor.session.get_style",
+                    return_value=self.style,
+                ):
+                    with self.assertRaises((TypeError, ValueError)):
+                        UtteranceSession(
+                            adapter=self.adapter,
+                            caption=source,
+                            query=_query(),
+                            settings=self.settings,
+                        )
+
+        supplied = _query(mora_text="元")
+        session = self.make_session(query=supplied)
+        supplied.accent_phrases[0].moras[0].text = "変更後"
+
+        self.assertEqual(session.caption, "  exact source  ")
+        self.assertEqual(session.query.accent_phrases[0].moras[0].text, "元")
+
+    def test_constructor_requires_settings_instance(self):
+        with patch(
+            "voiceger_editor.session.get_style",
+            return_value=self.style,
+        ):
+            with self.assertRaisesRegex(TypeError, "Settings instance"):
+                UtteranceSession(
+                    adapter=self.adapter,
+                    caption="text",
+                    query=_query(),
+                    settings=object(),
+                )
+
+    def test_settings_speed_owns_query_speed_and_query_property_is_defensive(self):
+        session = self.make_session(query=_query(speed_scale=0.5))
+
+        self.assertEqual(session.query.speedScale, self.settings.speed)
+        externally_edited = session.query
+        externally_edited.speedScale = 2.0
+        externally_edited.accent_phrases[0].moras[0].text = "外部編集"
+
+        self.assertEqual(session.query.speedScale, self.settings.speed)
+        self.assertEqual(session.query.accent_phrases[0].moras[0].text, "ア")
 
     def test_caption_replacement_preserves_query_and_active_candidates(self):
         session = self.make_session(

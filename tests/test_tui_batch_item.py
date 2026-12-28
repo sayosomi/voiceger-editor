@@ -272,7 +272,7 @@ class TuiBatchItemControllerTests(unittest.TestCase):
         subject, batch, bindings, state = self.make_subject()
         first, second = batch.batch.items
         bindings.actions.editor_controller.pronunciation_rows.side_effect = (
-            lambda _query, _segments: (
+            lambda _query, _segments, *, prepared_groups: (
                 (SimpleNamespace(), SimpleNamespace(), SimpleNamespace())
                 if state["session"] is first.session
                 else (SimpleNamespace(), SimpleNamespace())
@@ -796,7 +796,7 @@ class TuiBatchItemIntegrationTests(TuiAppTestCase):
 
         build = self.make_app(query=mixed_query())
         build._batch_item_controller.request_build_pronunciation = Mock()
-        build._handle_key("p")
+        build._handle_key("b")
         build._batch_item_controller.request_build_pronunciation.assert_called_once_with(
             build._batch_item_bindings
         )

@@ -75,7 +75,7 @@ def make_batch_generation_work(
                     with ExitStack() as cleanup:
                         try:
                             if not item.session.is_prepared:
-                                item.session.prepare_from_caption()
+                                item.session.prepare_from_caption(retain_english_groups=True)
                             replacing_existing = item.session.has_active_batch
                             if replacing_existing:
                                 if protected:
@@ -183,13 +183,19 @@ def make_preview_work(
     query_snapshot: AudioQuery,
     *,
     emit_event: Callable[[Any], None],
+    use_session_sampling: bool = False,
 ) -> Callable[[], None]:
     """Build background work from call-time inputs; emit events without owning lifecycle state."""
 
     def work() -> None:
         try:
             with quiet_worker_output:
-                result = session.preview_synthesis(query_snapshot)
+                if use_session_sampling:
+                    result = session.preview_synthesis(
+                        query_snapshot, use_session_sampling=True,
+                    )
+                else:
+                    result = session.preview_synthesis(query_snapshot)
             emit_event(
                 PreviewReadyEvent(
                     audio=result["audio"],
@@ -215,7 +221,7 @@ def make_preparation_work(
     def work() -> None:
         try:
             with quiet_worker_output:
-                session.prepare_from_caption()
+                session.prepare_from_caption(retain_english_groups=True)
         except BaseException as exc:
             emit_event(
                 SessionPreparationCompletedEvent(

@@ -37,7 +37,7 @@ $env:VOICEGER_ROOT = "$HOME\voiceger_v2"
 & "$env:VOICEGER_ROOT\.venv\Scripts\Activate.ps1"
 ```
 
-Voiceger Editor v0.2.0 is tested with Voiceger revision:
+Voiceger Editor v0.3.0 is tested with Voiceger revision:
 
 ```text
 f77c1172baf1f490bb962f2d2acd01c852ef3464
@@ -94,7 +94,7 @@ The supported speech scope is:
 - English;
 - Japanese with English sections.
 
-0.1.0 was the initial public release. This documentation describes Voiceger Editor v0.2.0. Interfaces may still change before 1.0.
+0.1.0 was the initial public release. This documentation describes Voiceger Editor v0.3.0. Interfaces may still change before 1.0.
 
 See [Compatibility](docs/en/compatibility.md) for details.
 
