@@ -197,6 +197,7 @@ def navigation_document(
         for index, item in enumerate(state.pronunciation_rows):
             pronunciation_action(index, item)
         plain()
+        action(("preview", None), main_shortcut("preview").display_label)
         action(
             ("add_section", None),
             main_shortcut("add_section").display_label,

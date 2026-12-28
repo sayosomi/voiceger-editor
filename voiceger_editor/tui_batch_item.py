@@ -28,6 +28,7 @@ from .tui_navigation import (
     OpenHelp,
     OpenSettingsEditor,
     PlayCandidate,
+    PreviewUtterance,
     Quit,
     RegenerateAll,
     RegenerateCandidate,
@@ -404,6 +405,18 @@ class TuiBatchItemController:
                     )
             elif isinstance(action, EditPronunciationItem):
                 self.edit_selected_pronunciation(action.index, bindings)
+            elif isinstance(action, PreviewUtterance):
+                query = session.query if session is not None and session.is_prepared else None
+                if query is None or not (query.accent_phrases or query.voicegerSegments):
+                    actions.set_status(info_status(
+                        "Press B to build pronunciation before Preview."
+                    ))
+                    continue
+                actions.dispatch_operation_effects(
+                    actions.operations.start_preview(
+                        session, query, item_id=self.batch.open_item_id,
+                    )
+                )
             elif isinstance(action, AddSectionEditor):
                 conflict = self._item_mutation_conflict(
                     bindings,

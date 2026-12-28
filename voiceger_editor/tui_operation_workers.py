@@ -183,13 +183,19 @@ def make_preview_work(
     query_snapshot: AudioQuery,
     *,
     emit_event: Callable[[Any], None],
+    use_session_sampling: bool = False,
 ) -> Callable[[], None]:
     """Build background work from call-time inputs; emit events without owning lifecycle state."""
 
     def work() -> None:
         try:
             with quiet_worker_output:
-                result = session.preview_synthesis(query_snapshot)
+                if use_session_sampling:
+                    result = session.preview_synthesis(
+                        query_snapshot, use_session_sampling=True,
+                    )
+                else:
+                    result = session.preview_synthesis(query_snapshot)
             emit_event(
                 PreviewReadyEvent(
                     audio=result["audio"],

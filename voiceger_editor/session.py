@@ -41,9 +41,8 @@ def _validate_query(query: AudioQuery) -> None:
         raise TypeError("query must be an AudioQuery instance")
 
 
-_PREVIEW_TOP_K = 1
-_PREVIEW_TOP_P = 1.0
-_PREVIEW_TEMPERATURE = 1.0
+_EDITOR_PREVIEW_SAMPLING = (1, 1.0, 1.0)
+_PreviewCacheKey = tuple[str, int, str, str, str, str, tuple[int, float, float]]
 
 
 def _preview_cache_key(
@@ -51,7 +50,8 @@ def _preview_cache_key(
     adapter: VoicegerAdapter,
     query: AudioQuery,
     style: VoicegerStyle,
-) -> tuple[str, int, str, str, str, str]:
+    sampling: tuple[int, float, float],
+) -> _PreviewCacheKey:
     serialized_query = json.dumps(
         query.model_dump(mode="json"),
         ensure_ascii=False,
@@ -66,6 +66,7 @@ def _preview_cache_key(
         style.filename,
         style.prompt_text,
         str(style.reference_path(adapter.voiceger_root)),
+        sampling,
     )
 
 
@@ -108,10 +109,7 @@ class UtteranceSession:
         self._settings = settings
         self._style = style
         self._active_batch: TakeBatch | None = None
-        self._preview_cache: dict[
-            tuple[str, int, str, str, str, str],
-            dict[str, Any],
-        ] = {}
+        self._preview_cache: dict[_PreviewCacheKey, dict[str, Any]] = {}
         self._utterance_manually_edited = False
 
     @classmethod
@@ -383,31 +381,40 @@ class UtteranceSession:
         self._style = style
         self._query = replacement_query
 
-    def preview_synthesis(self, query: AudioQuery) -> dict[str, Any]:
-        """Synthesize or reuse a transient deterministic Preview result."""
+    def preview_synthesis(
+        self, query: AudioQuery, *, use_session_sampling: bool = False,
+    ) -> dict[str, Any]:
+        """Preview an utterance with item sampling or a deterministic editor draft."""
 
         _validate_query(query)
         self._require_prepared_query()
         query_snapshot = AudioQuery.model_validate(query.model_dump())
         style_snapshot = deepcopy(self._style)
         adapter = self._adapter
-        query_snapshot.speedScale = self._settings.speed
+        settings = self._settings
+        query_snapshot.speedScale = settings.speed
+        sampling = (
+            (settings.top_k, settings.top_p, settings.temperature)
+            if use_session_sampling else _EDITOR_PREVIEW_SAMPLING
+        )
         cache_key = _preview_cache_key(
             adapter=adapter,
             query=query_snapshot,
             style=style_snapshot,
+            sampling=sampling,
         )
         cached = self._preview_cache.get(cache_key)
         if cached is not None:
             return dict(cached)
 
+        top_k, top_p, temperature = sampling
         result = synthesize_audio_query(
             adapter=adapter,
             query=query_snapshot,
             style=style_snapshot,
-            top_k=_PREVIEW_TOP_K,
-            top_p=_PREVIEW_TOP_P,
-            temperature=_PREVIEW_TEMPERATURE,
+            top_k=top_k,
+            top_p=top_p,
+            temperature=temperature,
         )
         self._preview_cache[cache_key] = dict(result)
         return dict(result)

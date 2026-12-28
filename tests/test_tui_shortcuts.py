@@ -136,7 +136,8 @@ class TuiShortcutTests(unittest.TestCase):
     def test_main_shortcuts_match_issue_49_contract_and_share_display_metadata(self):
         expected = {
             "e": "caption",
-            "p": "build_pronunciation",
+            "b": "build_pronunciation",
+            "p": "preview",
             "a": "add_section",
             "g": "generate",
             "c": "clear_candidates",
@@ -149,6 +150,7 @@ class TuiShortcutTests(unittest.TestCase):
         }
         actual = {item.shortcut: item.navigation_key for item in main_shortcuts()}
         self.assertEqual(actual, expected)
+        self.assertEqual(len(main_shortcuts()), len(expected))
         for shortcut, navigation_key in expected.items():
             with self.subTest(shortcut=shortcut):
                 resolved = resolve_main_shortcut(shortcut)
@@ -158,7 +160,7 @@ class TuiShortcutTests(unittest.TestCase):
                     f"[{shortcut.upper()}] "
                 ))
 
-        for removed in (curses.KEY_F5, "\x07", "R", "b", "t", "n", "l", "o"):
+        for removed in (curses.KEY_F5, "\x07", "R", "t", "n", "l", "o"):
             with self.subTest(removed=removed):
                 self.assertIsNone(resolve_main_shortcut(removed))
 

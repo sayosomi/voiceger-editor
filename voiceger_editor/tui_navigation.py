@@ -79,6 +79,11 @@ class EditPronunciationItem:
 
 
 @dataclass(frozen=True)
+class PreviewUtterance:
+    pass
+
+
+@dataclass(frozen=True)
 class AddSectionEditor:
     pass
 
@@ -144,6 +149,7 @@ NavigationAction = Union[
     OpenSettingsEditor,
     OpenCaptionEditor,
     EditPronunciationItem,
+    PreviewUtterance,
     AddSectionEditor,
     StartGeneration,
     RegenerateAll,
@@ -182,6 +188,7 @@ class TuiNavigation:
                 ("pronunciation", index)
                 for index in range(context.pronunciation_count)
             )
+            items.append(("preview", None))
             items.append(("add_section", None))
             items.extend(
                 ("candidate", number) for number in context.candidate_numbers
@@ -314,6 +321,8 @@ class TuiNavigation:
             return (OpenCaptionEditor(),)
         if name == "pronunciation" and number is not None:
             return (EditPronunciationItem(number),)
+        if name == "preview":
+            return (PreviewUtterance(),)
         if name == "add_section":
             return (AddSectionEditor(),)
         if name == "generate":

@@ -388,6 +388,7 @@ class TuiOperations:
         *,
         adapter: VoicegerAdapter | None = None,
         settings: Settings | None = None,
+        item_id: str | None = None,
     ) -> tuple[OperationEffect, ...]:
         """Synthesize one fixed transient query on the background worker."""
 
@@ -414,13 +415,17 @@ class TuiOperations:
         self.busy = True
         self.worker_operation = "preview"
         self.worker_target = None
-        self._owned_item_ids = frozenset()
+        self._worker_item_id = item_id
+        self._owned_item_ids = (
+            frozenset({item_id}) if item_id is not None else frozenset()
+        )
         self.worker_error = None
         self.operation_completed = 0
         self.operation_total = 1
 
         work = make_preview_work(
             session, query_snapshot, emit_event=self.events.put,
+            use_session_sampling=item_id is not None,
         )
 
         self.worker = Thread(
@@ -815,7 +820,7 @@ class TuiOperations:
     ) -> tuple[OperationEffect, ...]:
         effects: list[OperationEffect] = []
         concurrent_caption_work = self._caption_work is not None and self.generation_slot_busy
-        generation_visible = (
+        worker_item_visible = (
             batch is None or self._worker_item_id is None
             or any(
                 item.item_id == self._worker_item_id and item.session is session
@@ -840,7 +845,9 @@ class TuiOperations:
                     return combine_concurrent_outcomes(effects)
                 return tuple(effects)
 
-            if self._consume_preview_event(event, effects):
+            if self._consume_preview_event(
+                event, effects, visible=worker_item_visible and not exit_requested,
+            ):
                 continue
             if self._consume_completion_event(event, effects):
                 continue
@@ -853,7 +860,7 @@ class TuiOperations:
             self._consume_generation_event(
                 event,
                 effects,
-                generation_visible=generation_visible,
+                generation_visible=worker_item_visible,
                 navigation_revision=navigation_revision,
                 pronunciation_index=pronunciation_index,
                 exit_requested=exit_requested,
@@ -864,7 +871,11 @@ class TuiOperations:
         self,
         event: Any,
         effects: list[OperationEffect],
+        *,
+        visible: bool,
     ) -> bool:
+        if not visible and isinstance(event, (PreviewReadyEvent, PreviewFailedEvent)):
+            return True
         if isinstance(event, PreviewReadyEvent):
             self.operation_completed = 1
             effects.append(PlayPreviewEffect(event.audio, event.sampling_rate))

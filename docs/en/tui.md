@@ -145,6 +145,14 @@ Caption. The confirmation is a normal two-row modal: Up/Down selects
 `D` confirms directly, and Esc cancels directly and returns to the same Batch
 Item.
 
+## Preview the entire Batch Item
+
+Press `p` or select `[P] Preview` below the last pronunciation row and press
+Enter. Preview reads all prepared sections using the item's current Style,
+Speed and sampling settings. It includes applied pronunciation edits even
+when the Caption text differs. It leaves candidate Takes, acceptance markers
+and saved files untouched and creates no new Take.
+
 ## Build pronunciation
 
 `Build pronunciation` rebuilds pronunciation from the current Caption.
@@ -152,14 +160,14 @@ Item.
 Shortcut:
 
 ```text
-p
+b
 ```
 
 When a Batch Item has not been prepared yet, opening it automatically starts the
 same preparation pipeline and shows preparation Status until it completes. This
 includes English-only Captions, which use Voiceger's English G2P.
 
-You can open an unprepared Caption or press `P` to rebuild its pronunciation
+You can open an unprepared Caption or press `b` to rebuild its pronunciation
 while another Caption is generating. During batch generation, this works for
 completed Captions and Captions outside the batch. Preparation and Take saving
 share one worker, so finish one before starting the other. English pronunciation
@@ -352,7 +360,8 @@ Explicitly clearing candidates or deleting a Caption also removes its temporary 
 | `0` | With 10+ Takes, enter an arbitrary Take number |
 | `f` | Edit Output path |
 | `e` | Caption |
-| `p` | Build pronunciation |
+| `b` | Build pronunciation |
+| `p` | Preview the entire Batch Item |
 | `a` | Add section |
 | `g` | Generate / regenerate all Takes |
 | `c` | Clear candidates |

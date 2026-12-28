@@ -28,9 +28,9 @@ _HELP_ITEMS = (
     (
         " / ".join(
             main_shortcut(name).shortcut.upper()
-            for name in ("caption", "build_pronunciation", "add_section", "generate")
+            for name in ("caption", "build_pronunciation", "preview", "add_section", "generate")
         ),
-        ": Caption / Build pronunciation / Add section / Generate or regenerate all",
+        ": Caption / Build pronunciation / Preview / Add section / Generate or regenerate all",
     ),
     ("1-9", ": focus and play an available Take"),
     ("[ / ]", ": previous / next Batch Item Caption or Dictionary word"),
