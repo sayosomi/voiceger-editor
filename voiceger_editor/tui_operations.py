@@ -372,27 +372,29 @@ class TuiOperations:
             return (UpdateStatusEffect(
                 "All Takes are accepted; nothing to regenerate."
             ),)
+        # The requested resize target is the worker's explicit target, not
+        # the previous candidate count. Match TakeBatch's plan for both
+        # protected and unprotected regeneration, including newly grown slots
+        # and excess old recordings retained only until a successful shrink.
+        numbers = tuple(
+            number for number in range(1, take_count + 1)
+            if number not in protected_numbers
+        )
+        shrinking = tuple(
+            candidate.number for candidate in session.candidates
+            if candidate.number > take_count
+        )
         try:
-            values = (
-                session.regenerate_all_takes(
-                    take_count=take_count, protected_numbers=protected_numbers
-                )
-                if protected_numbers else session.regenerate_all_takes()
+            values = session.regenerate_all_takes(
+                take_count=take_count, protected_numbers=protected_numbers,
             )
         except Exception as exc:
             return (
                 UpdateStatusEffect(error_status(f"Could not regenerate all takes: {exc}")),
             )
-        operation_total = remaining if protected_numbers else take_count
-        numbers = (
-            range(1, take_count + 1) if protected_numbers
-            else (c.number for c in session.candidates)
-        )
+        operation_total = len(numbers)
         self.generation_review.begin()
-        self.generation_review.start(
-            item_id, (n for n in numbers if n not in protected_numbers),
-            shrinking=(c.number for c in session.candidates if protected_numbers and c.number > take_count),
-        )
+        self.generation_review.start(item_id, numbers, shrinking=shrinking)
         return self.run_worker(
             lambda: values,
             f"Regenerating 1/{operation_total}",

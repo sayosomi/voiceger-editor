@@ -697,7 +697,7 @@ class TuiOperationsTests(unittest.TestCase):
             session.candidates[1] = candidate(2)
             yield session.candidates[1]
 
-        session.regenerate_all_takes = lambda: values()
+        session.regenerate_all_takes = lambda **kwargs: values()
         effects = self.operations.start_regenerate_all(
             session,
             take_count=100,

@@ -178,7 +178,7 @@ class CandidateReviewTests(TuiAppTestCase):
         self.addCleanup(app._operations.join_worker)
         self.addCleanup(release.set)
 
-        def regenerate():
+        def regenerate(**kwargs):
             started.set()
             if not release.wait(timeout=5):
                 raise RuntimeError("replacement was not released")
@@ -220,7 +220,7 @@ class CandidateReviewTests(TuiAppTestCase):
         self.addCleanup(app._operations.join_worker)
         self.addCleanup(release.set)
 
-        def regenerate():
+        def regenerate(**kwargs):
             replacement = candidate(1)
             session.candidates = (replacement, *session.candidates[1:])
             yield replacement

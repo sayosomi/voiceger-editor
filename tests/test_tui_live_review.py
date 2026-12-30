@@ -5,11 +5,14 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from tests.tui_app_test_support import TuiAppTestCase, focus_candidate, navigation_document
+from voiceger_editor.caption_batch import CaptionBatchItem
+from voiceger_editor.session import UtteranceSession
+from voiceger_editor.styles import VoicegerStyle
 from voiceger_editor.takes import TakeBatch
 
 
@@ -216,6 +219,7 @@ class LiveReviewTests(TuiAppTestCase):
     def test_regeneration_releases_only_exact_completed_replacements(self):
         app = self.make_app()
         session = app.session
+        app.settings = replace(app.settings, take_count=3)
         app._operations.play_take = Mock(return_value=())
         app._operations.stop_playback = Mock()
         ready, release = Event(), Event()
@@ -278,3 +282,144 @@ class LiveReviewTests(TuiAppTestCase):
         app._operations.play_take.assert_called_once_with(session, 2)
         self.assertEqual(app._batch.open_item_accepted_take_numbers, {1})
         self.assertEqual(core.candidates[0].wav_path.read_bytes(), expected)
+
+    def start_real_resize(self, *, initial, target, hold_at, initial_plan=None, protected=()):
+        """Actual UtteranceSession + TakeBatch, with only synthesis stubbed."""
+        app = self.make_app(batch_item=False)
+        output = TemporaryDirectory(prefix="voiceger-352-resize-")
+        self.addCleanup(output.cleanup)
+        settings = replace(
+            app.settings, output_dir=Path(output.name),
+            take_count=initial_plan or initial, save_text=True,
+        )
+        style = VoicegerStyle(settings.style_id, "Neutral", "synthetic.wav")
+        started, release = Event(), Event()
+        count = 0
+
+        def synthesize():
+            nonlocal count
+            count += 1
+            if count == initial + hold_at:
+                started.set()
+                if not release.wait(timeout=5):
+                    raise RuntimeError("resize test release timed out")
+            return {"audio": np.full(320, count / 100), "sampling_rate": 32000}
+
+        with patch("voiceger_editor.session.get_style", return_value=style):
+            session = UtteranceSession(
+                adapter=app.adapter, caption="synthetic",
+                query=app.session.query, settings=settings,
+            )
+            self.addCleanup(session.close)
+            with patch.object(session, "_take_synthesizer", return_value=synthesize):
+                values = session.generate_takes()
+                for _ in range(initial):
+                    next(values)
+                values.close()
+            app.settings = replace(settings, take_count=target)
+            session.replace_settings(app.settings)
+        app.session = session
+        item = CaptionBatchItem(session)
+        app._batch.batch.add_item(item)
+        app._batch.open_item(0)
+        for number in protected:
+            item.mark_accepted(number)
+        self.addCleanup(app._operations.join_worker)
+        self.addCleanup(release.set)
+        app._operations.play_take = Mock(return_value=())
+        app._operations.stop_playback = Mock()
+        old = session.candidates
+        focus_candidate(app, 1)
+        app._handle_key("g")
+        self.assertTrue(started.wait(timeout=3))
+        app._consume_events()
+        return app, Path(output.name), old, release
+
+    def test_real_individual_growth_waits_for_new_slot_until_ready_event_consumed(self):
+        # Include a restart from a partially generated batch, not only a full
+        # previous batch. Both must use the requested target plan.
+        for initial_plan in (2, 4):
+            with self.subTest(initial_plan=initial_plan):
+                app, output, old, release = self.start_real_resize(
+                    initial=2, target=3, hold_at=3, initial_plan=initial_plan)
+                review = app._render_state().candidate_review
+                self.assertEqual(review.visible_numbers, (1, 2))
+                self.assertEqual(review.pending_numbers, (3,))
+                self.assertIsNot(review.visible[0], old[0])
+                focus_candidate(app, 1)
+                expected = review.visible[0].wav_path.read_bytes()
+                app._handle_key("\n")
+                app._operations.start_pending_worker()
+                app._operations._caption_work.worker.join(timeout=2)
+                app._consume_events()
+                self.assertEqual(app._batch.open_item_accepted_take_numbers, {1})
+                self.assertEqual(next(output.glob("*.wav")).read_bytes(), expected)
+                focus_candidate(app, 2)
+                app._operations.play_take.reset_mock()
+                app._handle_key(curses.KEY_DOWN)
+                self.assertEqual(app._render_state().candidate_review.waiting_number, 3)
+                release.set()
+                app._operations.join_worker()
+                # The WAV is already present, but has not been released by the
+                # UI-thread Ready event: it must not be selectable or savable.
+                self.assertEqual(tuple(t.number for t in app.session.candidates), (1, 2, 3))
+                self.assertEqual(app._render_state().candidate_review.visible_numbers, (1, 2))
+                denied = app._operations.accept_take(
+                    app.session, 3, item_id=app._batch.open_item_id, pronunciation_index=0)
+                self.assertIn("unavailable", denied[0].status)
+                app._operations.play_take.assert_not_called()
+                app._consume_events()
+                self.assertEqual(app._navigation.focus_key, ("candidate", 3))
+                app._operations.play_take.assert_called_once_with(app.session, 3)
+                self.assertEqual(app._batch.open_item_accepted_take_numbers, {1})
+
+    def test_real_individual_shrink_never_waits_for_removed_slot(self):
+        for protected in ((), (1,)):
+            with self.subTest(protected=protected):
+                app, output, old, release = self.start_real_resize(
+                    initial=4, target=3, hold_at=2 if protected else 3, protected=protected)
+                review = app._render_state().candidate_review
+                self.assertEqual(review.visible_numbers, (1, 2))
+                self.assertEqual(review.pending_numbers, (3,))
+                self.assertTrue(old[3].wav_path.exists())
+                denied = app._operations.accept_take(
+                    app.session, 4, item_id=app._batch.open_item_id, pronunciation_index=0)
+                self.assertIn("unavailable", denied[0].status)
+                if protected:
+                    self.assertIs(review.visible[0], old[0])
+                focus_candidate(app, 2)
+                app._handle_key(curses.KEY_DOWN)
+                self.assertEqual(app._render_state().candidate_review.waiting_number, 3)
+                release.set()
+                app._operations.join_worker()
+                app._consume_events()
+                self.assertEqual(app._navigation.focus_key, ("candidate", 3))
+                self.assertFalse(old[3].wav_path.exists())
+                app._handle_key(curses.KEY_DOWN)
+                self.assertIsNone(app._render_state().candidate_review.waiting_number)
+                self.assertEqual(app._navigation.focus_key, ("candidate_end", None))
+                self.assertEqual(app._render_state().candidate_review.visible_numbers, (1, 2, 3))
+                self.assertEqual(app._batch.open_item_accepted_take_numbers, set(protected))
+
+    def test_cancelled_real_shrink_restores_unreplaced_and_excess_candidates(self):
+        app, output, old, release = self.start_real_resize(
+            initial=4, target=3, hold_at=2)
+        review = app._render_state().candidate_review
+        self.assertEqual(review.visible_numbers, (1,))
+        self.assertEqual(review.pending_numbers, (2, 3))
+        focus_candidate(app, 1)
+        app._handle_key(curses.KEY_DOWN)
+        self.assertEqual(app._render_state().candidate_review.waiting_number, 2)
+        app._handle_key("\x03")
+        release.set()
+        app._operations.join_worker()
+        app._operations.play_take.reset_mock()
+        app._consume_events()
+        review = app._render_state().candidate_review
+        self.assertEqual(review.visible_numbers, (1, 2, 3, 4))
+        self.assertEqual(review.pending_numbers, ())
+        self.assertIsNone(review.waiting_number)
+        self.assertIs(review.visible[2], old[2])
+        self.assertIs(review.visible[3], old[3])
+        self.assertTrue(old[3].wav_path.exists())
+        app._operations.play_take.assert_not_called()
