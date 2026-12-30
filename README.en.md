@@ -142,6 +142,12 @@ For browser-based operation, see [Web UI Setup](docs/en/web-setup.md) and [Using
 
 See [User Documentation](docs/en/README.md) for the full index.
 
+## Community Projects
+
+- [voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — An independent browser UI developed by [NengaKisaragi](https://github.com/NengaKisaragi) that bundles Voiceger Editor. It lets you generate multiple takes, compare them by listening, and save your favorite.
+
+Thank you for creating this wonderful community project! See its README for usage and supported environments.
+
 ## Development
 
 All production code in this repository is written by AI coding agents.
