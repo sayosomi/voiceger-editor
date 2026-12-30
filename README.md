@@ -177,6 +177,12 @@ WAV音声
 - [日本語ドキュメント](docs/ja/README.md) — スクリーンショット付きの操作ガイド
 - [English Documentation](docs/en/README.md) — 英語版ユーザーガイド
 
+## 関連プロジェクト
+
+- [voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — [NengaKisaragi](https://github.com/NengaKisaragi) さんが開発された、Voiceger Editorを同梱して動く非公式ブラウザUIです。複数のTakeを生成し、聴き比べて気に入った音声を保存できます。
+
+素敵な派生プロジェクトを作っていただき、ありがとうございます！ 詳しい使い方や対応環境は、派生プロジェクトのREADMEをご覧ください。
+
 ## 対応環境・制限事項
 
 Voiceger Editor v0.3.0はPython 3.9での動作を対象としています。
