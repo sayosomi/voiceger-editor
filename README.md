@@ -179,9 +179,11 @@ WAV音声
 
 ## 関連プロジェクト
 
-- [voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — [NengaKisaragi](https://github.com/NengaKisaragi) さんが開発された、Voiceger Editorを同梱して動く非公式ブラウザUIです。複数のTakeを生成し、聴き比べて気に入った音声を保存できます。
+[voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — [NengaKisaragi](https://github.com/NengaKisaragi)さん開発のブラウザUIです。ゆるくてかわいいずんだもんのパラパラ漫画がついてくる！
 
-素敵な派生プロジェクトを作っていただき、ありがとうございます！ 詳しい使い方や対応環境は、派生プロジェクトのREADMEをご覧ください。
+Voiceger EditorにもWeb UIは付いていますが、モバイルからの利用を想定したおまけ程度のものです。PCでGUIを使いたい方はこちらもどうぞ！
+
+ねんがさん作のフルボイスPCゲーム「[Zunding Saga（ずんでぃんぐ・さ〜が！）](https://booth.pm/ja/items/9491583)」でも活用されています。
 
 ## 対応環境・制限事項
 
