@@ -10,6 +10,7 @@ from .caption_batch import CaptionBatch
 from .session import UtteranceSession
 from .settings import Settings
 from .styles import available_styles
+from .tui_candidate_review import CandidateReviewSnapshot
 from .tui_display import _adjustable_value, _display_width, _truncate_display
 from .tui_editors import PronunciationRow
 from .tui_operations import BackgroundOperationProgress
@@ -137,6 +138,7 @@ class TuiRenderState:
     item_speed_edit: Any | None = None
     batch_item_number_jump_active: bool = False
     batch_item_number_jump_value: str = ""
+    candidate_review: CandidateReviewSnapshot | None = None
 
 
 @dataclass(frozen=True)

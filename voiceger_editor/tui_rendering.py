@@ -19,7 +19,10 @@ from .tui_rendering_dictionary import (
 )
 from .tui_rendering_editor import editor_document as _editor_document
 from .tui_rendering_help import _HELP_ITEMS, help_document as _help_document
-from .tui_rendering_navigation import navigation_document as _navigation_document
+from .tui_rendering_navigation import (
+    candidate_review_header,
+    navigation_document as _navigation_document,
+)
 from .tui_rendering_settings import _OUTPUT_ENCODING_LABELS, _OUTPUT_FORMAT_LABELS
 from .tui_rendering_shared import (
     _CANCEL_GENERATION_HINT,
@@ -540,7 +543,15 @@ class TuiRenderer:
             width,
             background_status=state.background_status,
         )
-        viewport_height = max(0, footer.start_row - 2)
+        content_start = 2
+        for hint in candidate_review_header(state):
+            for row_text in _wrap_text(hint, max(1, width - 1)):
+                # Preserve space for the actual focused row and status.
+                if content_start >= footer.start_row - 1:
+                    break
+                safe_add(screen, content_start, 0, row_text, width, 0)
+                content_start += 1
+        viewport_height = max(0, footer.start_row - content_start)
         focused_index = next(
             (
                 index
@@ -553,7 +564,7 @@ class TuiRenderer:
         if start + viewport_height > len(lines):
             start = max(0, len(lines) - viewport_height)
         for offset, line in enumerate(lines[start : start + viewport_height]):
-            row = 2 + offset
+            row = content_start + offset
             focused = line.focus_owner == state.focus_key
             attr = self._focus_attribute() if focused else 0
             safe_add(screen, row, 0, line.text, width, attr)
