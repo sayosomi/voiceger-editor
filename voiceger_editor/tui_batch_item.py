@@ -446,6 +446,16 @@ class TuiBatchItemController:
             return True
         if key in ("t", "T"):
             if review.hidden:
+                # Hidden audition is tied to the exact live candidate identity,
+                # whereas regeneration for this owner can replace that identity
+                # and emit automatic slot-number playback. Keep the recovery
+                # context stable for its lifetime, just as when hiding a Take.
+                conflict = self._item_mutation_conflict(
+                    bindings, action="browsing Hidden Takes",
+                )
+                if conflict is not None:
+                    actions.set_status(conflict)
+                    return True
                 self._candidate_review.return_focus = actions.navigation.focus_key
                 self._candidate_review.browsing_hidden = True
                 self._focus_review_candidate(review.hidden_numbers[0], bindings)

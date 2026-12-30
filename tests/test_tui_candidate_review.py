@@ -1,6 +1,7 @@
 """Issue #350: audition-only exclusions through production TUI routing."""
 
 import curses
+from threading import Event
 from unittest.mock import Mock, call
 
 from tests.tui_app_test_support import (
@@ -163,6 +164,138 @@ class CandidateReviewTests(TuiAppTestCase):
         before = app._navigation.focus_key
         app._handle_key("u")
         self.assertEqual(app._navigation.focus_key, before)
+
+    def test_regeneration_owns_hidden_browser_until_replacement_events_finish(self):
+        app = self.make_audition((1, 2, 3))
+        session = app.session
+        focus_candidate(app, 1)
+        app._handle_key(curses.KEY_RIGHT)
+        app._handle_key(curses.KEY_RIGHT)
+        self.assertEqual(self.visible(app), (3,))
+        # Hold the production background worker before it replaces the hidden
+        # candidate objects, so this exercises the actual event/selection race.
+        started, release = Event(), Event()
+        self.addCleanup(app._operations.join_worker)
+        self.addCleanup(release.set)
+
+        def regenerate():
+            started.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("replacement was not released")
+            for number in (1, 2, 3):
+                replacement = candidate(number)
+                session.candidates = tuple(
+                    replacement if take.number == number else take
+                    for take in session.candidates
+                )
+                yield replacement
+
+        session.regenerate_all_takes = regenerate
+        app._handle_key("g")
+        self.assertTrue(started.wait(timeout=2))
+        try:
+            app._operations.play_take.reset_mock()
+            app._handle_key("T")
+            self.assertEqual(self.visible(app), (3,))
+            self.assertEqual(app._navigation.focus_key, ("candidate", 3))
+            self.assertIn("currently generating", app._status)
+            app._operations.play_take.assert_not_called()
+        finally:
+            release.set()
+        app._operations.join_worker()
+        app._consume_events()
+        self.assertFalse(app._operations.busy)
+        self.assertEqual(self.visible(app), (1, 2, 3))
+        self.assertEqual(app._navigation.focus_key, ("candidate", 3))
+        # Existing ordinary replacement audition still happens, but only the
+        # focused visible Take is replayed, never a retired hidden identity.
+        app._operations.play_take.assert_called_once_with(session, 3)
+        app._handle_key("T")
+        self.assertEqual(self.visible(app), (1, 2, 3))
+
+    def test_partial_regeneration_preserves_only_unreplaced_hidden_identity(self):
+        app = self.make_audition((1, 2, 3))
+        session = app.session
+        focus_candidate(app, 1)
+        app._handle_key(curses.KEY_RIGHT)
+        app._handle_key(curses.KEY_RIGHT)
+        after_first, release = Event(), Event()
+        self.addCleanup(app._operations.join_worker)
+        self.addCleanup(release.set)
+
+        def regenerate():
+            replacement = candidate(1)
+            session.candidates = (replacement, *session.candidates[1:])
+            yield replacement
+            after_first.set()  # First Ready event has been enqueued.
+            if not release.wait(timeout=5):
+                raise RuntimeError("replacement was not released")
+            raise RuntimeError("second Take failed")
+
+        session.regenerate_all_takes = regenerate
+        app._handle_key("g")
+        self.assertTrue(after_first.wait(timeout=2))
+        try:
+            app._consume_events()
+            self.assertEqual(self.visible(app), (1, 3))
+            app._operations.play_take.reset_mock()
+            app._handle_key("T")
+            self.assertIn("currently generating", app._status)
+            self.assertEqual(self.visible(app), (1, 3))
+            app._operations.play_take.assert_not_called()
+        finally:
+            release.set()
+        app._operations.join_worker()
+        app._consume_events()
+        app._handle_key("T")
+        self.assertEqual(self.visible(app), (2,))
+        self.assertEqual(app._navigation.focus_key, ("candidate", 2))
+        app._operations.play_take.assert_called_once_with(session, 2)
+        app._handle_key("\n")
+        self.assertEqual(self.visible(app), (1, 2, 3))
+        self.assertEqual(session.accept_calls, [])
+
+    def test_hidden_browser_remains_available_during_other_caption_generation(self):
+        app = self.make_audition((1, 2))
+        session = app.session
+        focus_candidate(app, 1)
+        app._handle_key(curses.KEY_RIGHT)
+        sibling = CaptionBatchItem(FakeSession(candidates=()))
+        app._batch.batch.add_item(sibling)
+        started, release = Event(), Event()
+        self.addCleanup(app._operations.join_worker)
+        self.addCleanup(release.set)
+
+        def generate():
+            started.set()
+            if not release.wait(timeout=5):
+                raise RuntimeError("generation was not released")
+            generated = candidate(1)
+            sibling.session.candidates = (generated,)
+            yield generated
+
+        sibling.session.generate_takes = generate
+        app._handle_key("]")
+        app._handle_key("g")
+        self.assertTrue(started.wait(timeout=2))
+        try:
+            app._handle_key("[")
+            self.assertIs(app.session, session)
+            app._handle_key("T")
+            self.assertEqual(self.visible(app), (1,))
+            self.assertEqual(app._navigation.focus_key, ("candidate", 1))
+            app._operations.play_take.assert_called_with(session, 1)
+            app._operations.play_take.reset_mock()
+        finally:
+            release.set()
+        app._operations.join_worker()
+        app._consume_events()
+        self.assertEqual(self.visible(app), (1,))
+        self.assertEqual(app._navigation.focus_key, ("candidate", 1))
+        app._operations.play_take.assert_not_called()
+        app._handle_key("\n")
+        self.assertEqual(self.visible(app), (1, 2))
+        self.assertEqual(app.session.accept_calls, [])
 
     def test_scrolled_candidate_view_keeps_counts_and_review_prompts_visible(self):
         app = self.make_audition(range(1, 51))

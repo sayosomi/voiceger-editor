@@ -290,6 +290,9 @@ normal number jump or accepted while hidden. The end row is safe even when all
 Takes are hidden; Undo and Hidden remain available. Exclusion is temporary per
 Caption and does not save or delete any audio. Clearing or invalidating Takes
 also clears the exclusion history. A regenerated replacement is visible.
+While the current Caption is being regenerated, the ordinary candidate list
+remains available for audition; wait until its generation finishes to enter Hidden.
+Generation of a different Caption does not prevent Hidden audition.
 
 Regenerating one unaccepted Take leaves the other candidates unchanged. Pressing
 `r` on an accepted Take does not regenerate it, replace its WAV, or remove its
