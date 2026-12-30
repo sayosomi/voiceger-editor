@@ -277,8 +277,19 @@ Moving focus onto a Take plays it for review. Use:
 
 - Space to replay the focused Take;
 - number keys `1` through `9` to focus and play that Take directly;
-- with 10 or more Takes, `0` → number → Enter to focus and play an arbitrary Take;
+- when Take numbers reach 10, `0` → number → Enter to focus and play a visible Take;
+- Right Arrow to hide an unaccepted Take and immediately play the next visible one;
+- Down/Up to keep the current Take and listen to the next/previous visible one;
+- Home from the Candidates list or its end row to restart from the first remaining Take;
+- `u` to undo the most recent exclusion and replay the restored Take;
+- `t` to audition Hidden Takes; Enter restores the focused Take and Esc returns;
 - `r` to regenerate only the focused Take when that action is available.
+
+Candidate numbers are not renumbered. Hidden Takes cannot be selected by a
+normal number jump or accepted while hidden. The end row is safe even when all
+Takes are hidden; Undo and Hidden remain available. Exclusion is temporary per
+Caption and does not save or delete any audio. Clearing or invalidating Takes
+also clears the exclusion history. A regenerated replacement is visible.
 
 Regenerating one unaccepted Take leaves the other candidates unchanged. Pressing
 `r` on an accepted Take does not regenerate it, replace its WAV, or remove its

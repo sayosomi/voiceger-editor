@@ -21,6 +21,8 @@ class NavigationContext:
     candidate_numbers: tuple[int, ...]
     has_active_batch: bool
     has_item_navigator: bool = False
+    candidate_end: bool = False
+    browsing_hidden: bool = False
 
     @classmethod
     def from_session(
@@ -174,6 +176,10 @@ class TuiNavigation:
         self.revision = 0
 
     def navigation_items(self, context: NavigationContext) -> tuple[FocusKey, ...]:
+        if context.browsing_hidden:
+            return tuple(("candidate", n) for n in context.candidate_numbers) or (
+                ("candidate_end", None),
+            )
         items: list[FocusKey] = []
         if context.has_item_navigator:
             items.append(("batch_item", None))
@@ -193,8 +199,10 @@ class TuiNavigation:
             items.extend(
                 ("candidate", number) for number in context.candidate_numbers
             )
+            if context.candidate_end:
+                items.append(("candidate_end", None))
             items.append(("generate", None))
-            if context.candidate_numbers:
+            if context.candidate_numbers or context.candidate_end:
                 items.append(("clear_candidates", None))
             items.append(("delete_caption", None))
         items.extend(
@@ -212,6 +220,8 @@ class TuiNavigation:
         previous_section: str | None = None
         for key in self.navigation_items(context):
             name = key[0]
+            if name == "candidate_end":
+                name = "candidate"
             if name in {"pronunciation", "candidate"}:
                 if name == previous_section:
                     continue
@@ -277,7 +287,9 @@ class TuiNavigation:
                 (
                     key
                     for key in stops
-                    if key[0] == self.focus_key[0]
+                    if key[0] == self.focus_key[0] or (
+                        self.focus_key[0] == "candidate_end" and key[0] == "candidate"
+                    )
                 ),
                 stops[0],
             )

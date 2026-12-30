@@ -11,7 +11,7 @@ _HELP_ITEMS = (
     ("Up/Down", ": move one selectable item"),
     (
         "Left/Right",
-        ": Style/Speed, generation count or pronunciation controls",
+        ": Style/Speed, generation count or pronunciation controls; Right hides an unaccepted Take",
     ),
     (
         "Enter",
@@ -32,7 +32,10 @@ _HELP_ITEMS = (
         ),
         ": Caption / Build pronunciation / Preview / Add section / Generate or regenerate all",
     ),
-    ("1-9", ": focus and play an available Take"),
+    ("1-9 / 0", ": focus and play a Take by its original number"),
+    ("Right", ": hide the focused unaccepted Take and play the next visible Take"),
+    ("Home", ": start another pass from the first remaining Take"),
+    ("U / T", ": undo last exclusion / browse hidden Takes (Enter restores, Esc returns)"),
     ("[ / ]", ": previous / next Batch Item Caption or Dictionary word"),
     (main_shortcut("clear_candidates").shortcut.upper(), ": clear candidates through confirmation"),
     ("R", ": regenerate the focused Take"),

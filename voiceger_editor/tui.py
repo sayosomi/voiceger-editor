@@ -768,6 +768,9 @@ class TuiApp:
             batch_item_number_jump_value=(
                 self._batch_item_controller.number_jump_value
             ),
+            candidate_review=self._batch_item_controller.candidate_review_snapshot(
+                self._batch_item_bindings
+            ),
         )
 
     def _render(self) -> None:

@@ -433,8 +433,9 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
             index for index, line in enumerate(lines)
             if line.key == ("delete_caption", None)
         )
-        self.assertEqual(lines[candidate_index + 1].text, "")
-        self.assertEqual(generate_index, candidate_index + 2)
+        self.assertEqual(lines[candidate_index + 1].key, ("candidate_end", None))
+        self.assertEqual(lines[candidate_index + 2].text, "")
+        self.assertEqual(generate_index, candidate_index + 3)
         self.assertEqual(clear_index, generate_index + 1)
         self.assertEqual(lines[clear_index + 1].text, "")
         self.assertEqual(delete_index, clear_index + 2)
@@ -482,11 +483,12 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
             )
         )
         twelve_labels = self.labels(self.renderer.navigation_document(twelve, 100))
-        candidates_index = twelve_labels.index("Candidates")
-        self.assertEqual(twelve_labels[candidates_index + 1], "  [0] Jump to Take")
-        self.assertEqual(twelve_labels[candidates_index + 2], "")
-        self.assertEqual(twelve_labels[candidates_index + 3], "  [1]   Take 1  Unknown | 1.00x | 0.01s")
-        self.assertEqual(twelve_labels[candidates_index + 12], "   10   Take 10  Unknown | 1.00x | 0.01s")
+        candidates_index = twelve_labels.index("Candidates   12 remaining / 0 hidden")
+        self.assertEqual(twelve_labels[candidates_index + 1], "  [→] Hide & next   [Home] First")
+        self.assertEqual(twelve_labels[candidates_index + 2], "  [0] Jump to Take")
+        self.assertEqual(twelve_labels[candidates_index + 3], "")
+        self.assertEqual(twelve_labels[candidates_index + 4], "  [1]   Take 1  Unknown | 1.00x | 0.01s")
+        self.assertEqual(twelve_labels[candidates_index + 13], "   10   Take 10  Unknown | 1.00x | 0.01s")
 
     def test_active_take_number_jump_replaces_entry_row_with_explicit_input(self):
         state = render_state(
@@ -497,10 +499,10 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
             batch_item_number_jump_value="12",
         )
         labels = self.labels(self.renderer.navigation_document(state, 100))
-        candidates_index = labels.index("Candidates")
+        candidates_index = labels.index("Candidates   12 remaining / 0 hidden")
 
-        self.assertEqual(labels[candidates_index + 1], "▶ Jump to Take: 12_ / 12")
-        self.assertEqual(labels[candidates_index + 2], "  [Enter] Play   [Esc] Cancel")
+        self.assertEqual(labels[candidates_index + 2], "▶ Jump to Take: 12_ / 12")
+        self.assertEqual(labels[candidates_index + 3], "  [Enter] Play   [Esc] Cancel")
         self.assertNotIn("  [0] Jump to Take", labels)
 
 

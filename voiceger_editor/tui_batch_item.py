@@ -9,6 +9,7 @@ from typing import Any, Callable, Sequence
 
 from .settings import Settings
 from .tui_adjustments import step_bounded
+from .tui_candidate_review import CandidateReview, CandidateReviewSnapshot
 from .tui_editor_common import ApplyItemVoiceIntent
 from .tui_batch import BatchActionBindings, TuiBatchController
 from .tui_editors import PronunciationRow, adjustment_feedback_intents
@@ -80,6 +81,7 @@ class TuiBatchItemController:
         self.speed_edit: ItemSpeedEdit | None = None
         self._pending_prepare_focus: tuple[FocusKey, FocusKey] | None = None
         self._number_jump = NumberedListJump()
+        self._candidate_review = CandidateReview()
 
     @property
     def number_jump_active(self) -> bool:
@@ -95,6 +97,7 @@ class TuiBatchItemController:
         self._pending_prepare_focus = None
         self.speed_edit = None
         self._number_jump.reset()
+        self._candidate_review.browsing_hidden = False
         session = bindings.get_session()
         actions = bindings.actions
         if session is None:
@@ -107,9 +110,8 @@ class TuiBatchItemController:
             if item_id is not None
             else None
         )
-        candidate_numbers = tuple(
-            candidate.number for candidate in getattr(session, "candidates", ())
-        )
+        review = self.candidate_review_snapshot(bindings)
+        candidate_numbers = review.visible_numbers
         preferred_take = (
             item.accepted_take_number
             if item is not None
@@ -125,6 +127,10 @@ class TuiBatchItemController:
                 actions.navigation.focus_candidate(context, preferred_take),
                 bindings,
             )
+            return
+
+        if review.hidden:
+            actions.navigation.set_focus_key(context, ("candidate_end", None))
             return
 
         if getattr(session, "is_prepared", True) and context.pronunciation_count:
@@ -213,15 +219,25 @@ class TuiBatchItemController:
             return
         actions = bindings.actions
         session = bindings.get_session()
+        review = self.candidate_review_snapshot(bindings)
         number_jump = self._number_jump.handle_key(
-            key,
-            item_count=len(getattr(session, "candidates", ())) if session is not None else 0,
+            key, item_count=review.maximum_number,
         )
         if number_jump.handled:
             if number_jump.warning is not None:
                 actions.set_status(warning_status(number_jump.warning))
             elif number_jump.target_number is not None:
                 context = self.navigation_context(bindings)
+                if review.browsing_hidden and number_jump.target_number in review.visible_numbers:
+                    actions.set_status(warning_status(
+                        f"Take {number_jump.target_number} is not hidden."
+                    ))
+                    return
+                if number_jump.target_number in review.hidden_numbers and not review.browsing_hidden:
+                    actions.set_status(warning_status(
+                        f"Take {number_jump.target_number} is hidden. Press T to restore it."
+                    ))
+                    return
                 self.dispatch_navigation_actions(
                     actions.navigation.focus_candidate(
                         context,
@@ -231,6 +247,9 @@ class TuiBatchItemController:
                 )
             return
 
+        if review.browsing_hidden:
+            self._handle_hidden_review_key(key, bindings)
+            return
         if self._handle_item_navigation_key(key, bindings):
             return
         if key in ("Q", "\x03"):
@@ -238,6 +257,8 @@ class TuiBatchItemController:
             return
 
         context = self.navigation_context(bindings)
+        if self._handle_candidate_review_key(key, bindings, review):
+            return
         main_shortcut = resolve_main_shortcut(key)
         if main_shortcut is not None:
             if main_shortcut.navigation_key in {"item_style", "item_speed"}:
@@ -341,7 +362,8 @@ class TuiBatchItemController:
 
     def navigation_context(self, bindings: BatchItemBindings) -> NavigationContext:
         session = bindings.get_session()
-        return NavigationContext.from_session(
+        review = self.candidate_review_snapshot(bindings)
+        context = NavigationContext.from_session(
             session,
             pronunciation_count=(
                 len(self.pronunciation_rows(bindings))
@@ -350,6 +372,114 @@ class TuiBatchItemController:
             ),
             has_item_navigator=self.batch.in_item,
         )
+        return replace(
+            context,
+            candidate_numbers=review.hidden_numbers if review.browsing_hidden else review.visible_numbers,
+            candidate_end=bool(review.hidden or review.visible),
+            browsing_hidden=review.browsing_hidden,
+        )
+
+    def candidate_review_snapshot(self, bindings: BatchItemBindings) -> CandidateReviewSnapshot:
+        return self._candidate_review.snapshot(
+            bindings.get_session(), self.batch.open_item_accepted_take_numbers,
+        )
+
+    def _stop_candidate_playback(self, bindings: BatchItemBindings) -> None:
+        bindings.actions.operations.stop_playback()
+        bindings.actions.operations.clear_current_take()
+
+    def _focus_review_candidate(
+        self, number: int, bindings: BatchItemBindings,
+    ) -> None:
+        self.dispatch_navigation_actions(
+            bindings.actions.navigation.focus_candidate(
+                self.navigation_context(bindings), number,
+            ),
+            bindings,
+        )
+
+    def _focus_review_end(self, bindings: BatchItemBindings) -> None:
+        self.dispatch_navigation_actions(
+            bindings.actions.navigation.set_focus_key(
+                self.navigation_context(bindings), ("candidate_end", None), moved=True,
+            ),
+            bindings,
+        )
+
+    def _handle_candidate_review_key(
+        self, key: Any, bindings: BatchItemBindings, review: CandidateReviewSnapshot,
+    ) -> bool:
+        actions = bindings.actions
+        session = bindings.get_session()
+        name, number = actions.navigation.focus_key
+        accepted = self.batch.open_item_accepted_take_numbers
+        if session is None or not (review.visible or review.hidden):
+            return False
+        if key == curses.KEY_RIGHT and name == "candidate" and number is not None:
+            if number in accepted:
+                actions.set_status(info_status(f"Take {number} is accepted and cannot be hidden."))
+                return True
+            conflict = self._item_mutation_conflict(bindings, action="hiding Takes")
+            if conflict is not None:
+                actions.set_status(conflict)
+                return True
+            if self._candidate_review.hide(session, number, accepted):
+                self._stop_candidate_playback(bindings)
+                following = next((n for n in review.visible_numbers if n > number), None)
+                if following is None:
+                    self._focus_review_end(bindings)
+                else:
+                    self._focus_review_candidate(following, bindings)
+            return True
+        if key == curses.KEY_DOWN and name == "candidate" and review.visible_numbers and number == review.visible_numbers[-1]:
+            self._stop_candidate_playback(bindings)
+            self._focus_review_end(bindings)
+            return True
+        if key == curses.KEY_HOME and name in {"candidate", "candidate_end"}:
+            if review.visible:
+                self._focus_review_candidate(review.visible_numbers[0], bindings)
+            return True
+        if key in ("u", "U"):
+            restored = self._candidate_review.restore(session, accepted)
+            if restored is not None:
+                self._focus_review_candidate(restored, bindings)
+            return True
+        if key in ("t", "T"):
+            if review.hidden:
+                self._candidate_review.return_focus = actions.navigation.focus_key
+                self._candidate_review.browsing_hidden = True
+                self._focus_review_candidate(review.hidden_numbers[0], bindings)
+            return True
+        return False
+
+    def _handle_hidden_review_key(self, key: Any, bindings: BatchItemBindings) -> None:
+        actions = bindings.actions
+        context = self.navigation_context(bindings)
+        name, number = actions.navigation.focus_key
+        if key == _ESCAPE:
+            self._stop_candidate_playback(bindings)
+            self._candidate_review.browsing_hidden = False
+            self.dispatch_navigation_actions(
+                actions.navigation.set_focus_key(
+                    self.navigation_context(bindings),
+                    self._candidate_review.return_focus,
+                    moved=True,
+                ),
+                bindings,
+            )
+        elif key in (curses.KEY_UP, curses.KEY_DOWN):
+            self.dispatch_navigation_actions(
+                actions.navigation.move(context, -1 if key == curses.KEY_UP else 1), bindings,
+            )
+        elif key == " " and name == "candidate" and number in context.candidate_numbers:
+            self._focus_review_candidate(number, bindings)
+        elif key in _ENTER_KEYS and name == "candidate" and number in context.candidate_numbers:
+            restored = self._candidate_review.restore(
+                bindings.get_session(), self.batch.open_item_accepted_take_numbers, number,
+            )
+            if restored is not None:
+                self._candidate_review.browsing_hidden = False
+                self._focus_review_candidate(restored, bindings)
 
     def dispatch_navigation_actions(
         self,
