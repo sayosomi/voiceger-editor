@@ -43,6 +43,8 @@ class HelpRenderingDocumentTests(RenderingTestCase):
             "1-9",
             "0: Jump to Take",
             "Hide & next",
+            "← / U",
+            "undo last exclusion",
             "keep the focused Take",
             "First (restart from the first visible Take)",
             "save a completed Take, even during generation",

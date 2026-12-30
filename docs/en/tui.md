@@ -281,7 +281,8 @@ Moving focus onto a Take plays it for review. Use:
 - Right Arrow to hide an unaccepted Take and immediately play the next visible one;
 - Down/Up to keep the current Take and listen to the next/previous visible one;
 - Home from the Candidates list or its end row to restart from the first remaining Take;
-- `u` to undo the most recent exclusion and replay the restored Take;
+- Left Arrow (or `u`) from the Candidates list or its end/waiting row to undo
+  the most recent exclusion and replay the restored Take;
 - `t` to audition Hidden Takes; Enter restores the focused Take and Esc returns;
 - `r` to regenerate only the focused Take when that action is available.
 
