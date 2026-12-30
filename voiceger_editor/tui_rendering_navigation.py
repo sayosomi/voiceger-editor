@@ -117,7 +117,7 @@ def _candidate_document(state: TuiRenderState, row_limit: int) -> list[Navigatio
             ("candidate_end", None),
             "More Takes are generating…" if pending else
             "End of Takes. [Home] First" if candidates else
-            "No remaining Takes. [U] Undo / [T] Hidden",
+            "No remaining Takes. [←] Undo / [T] Hidden",
         )
     if candidates or hidden_count or pending or waiting is not None:
         plain()

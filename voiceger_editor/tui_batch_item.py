@@ -501,7 +501,7 @@ class TuiBatchItemController:
                 return True
             if self._candidate_review.hide(session, number, accepted):
                 self._advance_review(number, bindings)
-                actions.set_status(info_status(f"Take {number} hidden. [U] Undo"))
+                actions.set_status(info_status(f"Take {number} hidden. [←] Undo"))
             return True
         if key == curses.KEY_DOWN and name == "candidate" and number in review.visible_numbers:
             self._advance_review(number, bindings)
@@ -510,7 +510,9 @@ class TuiBatchItemController:
             if review.visible:
                 self._focus_review_candidate(review.visible_numbers[0], bindings)
             return True
-        if key in ("u", "U"):
+        if key in ("u", "U") or (
+            key == curses.KEY_LEFT and name in {"candidate", "candidate_end"}
+        ):
             restored = self._candidate_review.restore(session, accepted, blocked=actions.operations.generation_review.blocked(self.batch.open_item_id))
             if restored is not None:
                 self._focus_review_candidate(restored, bindings)

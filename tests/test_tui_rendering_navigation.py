@@ -481,7 +481,7 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
                     labels[heading_index + 1], "  [1]   Take 1  Unknown | 1.00x | 0.01s"
                 )
                 self.assertEqual(labels.count(f"Candidates ({count})"), 1)
-                for hint in ("[0] Jump to Take", "[→] Hide & next", "[U] Undo", "[T] Hidden"):
+                for hint in ("[0] Jump to Take", "[→] Hide & next", "[←] Undo", "[T] Hidden"):
                     self.assertNotIn(hint, "\n".join(labels))
 
     def test_active_take_number_jump_replaces_heading_with_explicit_input(self):

@@ -32,7 +32,7 @@ class CandidateReviewTests(TuiAppTestCase):
         app._operations.stop_playback.assert_called_once_with()
         app._handle_key(curses.KEY_DOWN)
         self.assertEqual(app._navigation.focus_key, ("candidate", 26))
-        app._handle_key("U")
+        app._handle_key(curses.KEY_LEFT)
         self.assertEqual(self.visible(app), (8, 14, 21, 26))
         self.assertEqual(app._navigation.focus_key, ("candidate", 14))
         self.assertEqual(
@@ -58,11 +58,11 @@ class CandidateReviewTests(TuiAppTestCase):
         app._handle_key(curses.KEY_RIGHT)
         self.assertEqual(self.visible(app), ())
         self.assertEqual(app._navigation.focus_key, ("candidate_end", None))
-        self.assertIn("No remaining Takes.", str(navigation_document(app, 100)))
+        self.assertIn("No remaining Takes. [←] Undo", str(navigation_document(app, 100)))
         app._handle_key("\n")
         self.assertEqual(app.session.accept_calls, [])
         self.assertIn(("clear_candidates", None), navigation_items(app))
-        app._handle_key("u")
+        app._handle_key(curses.KEY_LEFT)
         self.assertEqual(self.visible(app), (1,))
         self.assertEqual(app._navigation.focus_key, ("candidate", 1))
         app._handle_key("u")
@@ -83,6 +83,7 @@ class CandidateReviewTests(TuiAppTestCase):
         app._handle_key(curses.KEY_DOWN)
         app._operations.play_take.assert_called_with(app.session, 2)
         app._handle_key(curses.KEY_RIGHT)
+        app._handle_key(curses.KEY_LEFT)
         self.assertEqual(self.visible(app), (1, 2))
         app._handle_key("\x1b")
         self.assertEqual(app._navigation.focus_key, ("candidate", 3))
@@ -107,7 +108,7 @@ class CandidateReviewTests(TuiAppTestCase):
         app._handle_key("2")
         self.assertIn("hidden", app._status)
         self.assertEqual(app._navigation.focus_key, ("candidate", 8))
-        for key in ("0", "1", curses.KEY_RIGHT, "4", "\n"):
+        for key in ("0", "1", curses.KEY_RIGHT, curses.KEY_LEFT, "4", "\n"):
             app._handle_key(key)
         self.assertIn("hidden", app._status)
         self.assertEqual(self.visible(app), (8, 21, 26))
@@ -134,6 +135,26 @@ class CandidateReviewTests(TuiAppTestCase):
         self.assertIsNotNone(app._editor_controller.editor)
         self.assertEqual(self.visible(app), (1, 2, 3))
         self.assertEqual(item.accepted_take_numbers, frozenset({1, 3}))
+
+    def test_left_undo_does_not_override_pronunciation_or_generation_adjustments(self):
+        app = self.make_audition((1, 2, 3))
+        focus_candidate(app, 1)
+        app._handle_key(curses.KEY_RIGHT)
+        set_navigation_focus(app, ("pronunciation", 0))
+        app._editor_controller.adjust_pronunciation = Mock(return_value=())
+        app._handle_key(curses.KEY_LEFT)
+        app._editor_controller.adjust_pronunciation.assert_called_once()
+        self.assertEqual(self.visible(app), (2, 3))
+
+        set_navigation_focus(app, ("generate", None))
+        app._batch_item_controller.adjust_take_count = Mock()
+        app._handle_key(curses.KEY_LEFT)
+        app._batch_item_controller.adjust_take_count.assert_called_once()
+        self.assertEqual(self.visible(app), (2, 3))
+        # The pre-existing U alias works even outside the candidate section.
+        app._handle_key("U")
+        self.assertEqual(self.visible(app), (1, 2, 3))
+        self.assertEqual(app._navigation.focus_key, ("candidate", 1))
 
     def test_caption_switch_generation_replacement_and_clear_retire_only_changed_takes(self):
         app = self.make_audition((1, 2, 3))
@@ -302,7 +323,7 @@ class CandidateReviewTests(TuiAppTestCase):
         rendered = self.rendered(app._screen)
         self.assertEqual(rendered.count("Candidates (49)"), 1)
         self.assertNotIn("[→] Hide & next", rendered)
-        self.assertIn("[U] Undo", rendered)
+        self.assertIn("[←] Undo", rendered)
         self.assertIn("[T] Hidden (1)", rendered)
         self.assertIn("Take 43", rendered)
         self.assertNotIn("Take 42  Neutral", rendered)
