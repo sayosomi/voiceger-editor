@@ -12,6 +12,8 @@ class CandidateReviewSnapshot:
     visible: tuple[Any, ...] = ()
     hidden: tuple[Any, ...] = ()
     browsing_hidden: bool = False
+    waiting_number: int | None = None
+    pending_numbers: tuple[int, ...] = ()
 
     @property
     def maximum_number(self) -> int:
@@ -35,11 +37,21 @@ class CandidateReview:
 
     def __init__(self) -> None:
         self._history: WeakKeyDictionary[Any, list[Any]] = WeakKeyDictionary()
+        self._auditioned: WeakKeyDictionary[Any, dict[int, Any]] = WeakKeyDictionary()
+        self.waiting: tuple[Any, int] | None = None
         self.browsing_hidden = False
         self.return_focus: tuple[str, int | None] = ("candidate_end", None)
 
+    def remember_audition(self, session: Any, candidate: Any) -> None:
+        self._auditioned.setdefault(session, {})[candidate.number] = candidate
+
+    def matches_audition(self, session: Any, candidate: Any) -> bool:
+        previous = self._auditioned.get(session, {}).get(candidate.number)
+        return previous is None or previous is candidate
+
     def snapshot(
         self, session: Any | None, accepted: frozenset[int],
+        *, pending: tuple[int, ...] = (), blocked: frozenset[int] = frozenset(),
     ) -> CandidateReviewSnapshot:
         if session is None:
             return CandidateReviewSnapshot()
@@ -55,8 +67,16 @@ class CandidateReview:
             self._history.pop(session, None)
         hidden_numbers = {take.number for take in history}
         return CandidateReviewSnapshot(
-            visible=tuple(take for take in candidates if take.number not in hidden_numbers),
-            hidden=tuple(take for take in candidates if take.number in hidden_numbers),
+            visible=tuple(
+                take for take in candidates
+                if take.number not in hidden_numbers and take.number not in blocked
+            ),
+            hidden=tuple(
+                take for take in candidates
+                if take.number in hidden_numbers and take.number not in blocked
+            ),
+            waiting_number=self.waiting[1] if self.waiting and self.waiting[0] is session else None,
+            pending_numbers=pending,
             browsing_hidden=self.browsing_hidden,
         )
 
@@ -72,15 +92,17 @@ class CandidateReview:
 
     def restore(
         self, session: Any, accepted: frozenset[int], number: int | None = None,
+        *, blocked: frozenset[int] = frozenset(),
     ) -> int | None:
         self.snapshot(session, accepted)
         history = self._history.get(session, [])
         if not history:
             return None
-        index = (
-            len(history) - 1 if number is None else
-            next((i for i, take in enumerate(history) if take.number == number), None)
-        )
+        index = next((
+            i for i in range(len(history) - 1, -1, -1)
+            if history[i].number not in blocked
+            and (number is None or history[i].number == number)
+        ), None)
         if index is None:
             return None
         return history.pop(index).number

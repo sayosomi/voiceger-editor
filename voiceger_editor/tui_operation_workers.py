@@ -280,8 +280,11 @@ def make_generation_work(
 
     def work() -> None:
         try:
-            with quiet_worker_output:
+            with quiet_worker_output, ExitStack() as cleanup:
                 values = iter(make_values())
+                close = getattr(values, "close", None)
+                if callable(close):
+                    cleanup.callback(close)
                 while not cancellation_event.is_set():
                     try:
                         candidate = next(values)

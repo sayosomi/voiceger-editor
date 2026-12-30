@@ -829,7 +829,7 @@ class TuiOperationsTests(unittest.TestCase):
             ),
         )
 
-    def test_initial_failure_requests_playback_stop_batch_discard_and_focus_restore(self):
+    def test_partial_initial_failure_preserves_completed_candidates_and_focus(self):
         first = candidate(1)
         error = RuntimeError("second synthesis failed")
         session = FakeSession((first,))
@@ -849,14 +849,11 @@ class TuiOperationsTests(unittest.TestCase):
                 FocusEffect(("candidate", 1)),
                 PlayTakeEffect(1),
                 UpdateStatusEffect(error_status("Generation failed: second synthesis failed")),
-                StopPlaybackEffect(),
-                DiscardInitialBatchEffect(),
-                FocusEffect(("pronunciation", 3)),
                 UpdateStatusEffect(error_status("Generation failed: second synthesis failed")),
             ),
         )
         self.assertFalse(self.operations.busy)
-        self.assertIsNone(self.operations.current_take)
+        self.assertEqual(self.operations.current_take, 1)
         self.assertEqual(self.operations.worker_error, error)
         self.assertIsNone(self.operations.worker_operation)
         self.assertIsNone(self.operations.worker_target)

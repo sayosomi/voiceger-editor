@@ -2,7 +2,9 @@ import curses
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+from dataclasses import replace
 from voiceger_editor.settings import Settings
+from voiceger_editor.tui_candidate_review import CandidateReviewSnapshot
 from voiceger_editor.tui_editors import EnglishGroupingCache
 from voiceger_editor.tui_editors import EnglishWordGroup
 from voiceger_editor.tui_editors import PronunciationRow
@@ -468,29 +470,21 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
                 )
         self.assertEqual(labels[("candidate", 10)], "   10   Take 10  Unknown | 1.00x | 0.01s")
 
-    def test_take_number_jump_row_only_appears_for_ten_or_more_candidates(self):
-        nine = render_state(
-            session=FakeSession(
-                candidates=tuple(candidate(number) for number in range(1, 10))
-            )
-        )
-        nine_labels = self.labels(self.renderer.navigation_document(nine, 100))
-        self.assertNotIn("  [0] Jump to Take", nine_labels)
+    def test_candidates_heading_is_followed_immediately_by_completed_takes(self):
+        for count in (9, 12):
+            with self.subTest(count=count):
+                takes = tuple(candidate(number) for number in range(1, count + 1))
+                state = render_state(session=FakeSession(candidates=takes))
+                labels = self.labels(self.renderer.navigation_document(state, 100))
+                heading_index = labels.index(f"Candidates ({count})")
+                self.assertEqual(
+                    labels[heading_index + 1], "  [1]   Take 1  Unknown | 1.00x | 0.01s"
+                )
+                self.assertEqual(labels.count(f"Candidates ({count})"), 1)
+                for hint in ("[0] Jump to Take", "[→] Hide & next", "[U] Undo", "[T] Hidden"):
+                    self.assertNotIn(hint, "\n".join(labels))
 
-        twelve = render_state(
-            session=FakeSession(
-                candidates=tuple(candidate(number) for number in range(1, 13))
-            )
-        )
-        twelve_labels = self.labels(self.renderer.navigation_document(twelve, 100))
-        candidates_index = twelve_labels.index("Candidates   12 remaining / 0 hidden")
-        self.assertEqual(twelve_labels[candidates_index + 1], "  [→] Hide & next   [Home] First")
-        self.assertEqual(twelve_labels[candidates_index + 2], "  [0] Jump to Take")
-        self.assertEqual(twelve_labels[candidates_index + 3], "")
-        self.assertEqual(twelve_labels[candidates_index + 4], "  [1]   Take 1  Unknown | 1.00x | 0.01s")
-        self.assertEqual(twelve_labels[candidates_index + 13], "   10   Take 10  Unknown | 1.00x | 0.01s")
-
-    def test_active_take_number_jump_replaces_entry_row_with_explicit_input(self):
+    def test_active_take_number_jump_replaces_heading_with_explicit_input(self):
         state = render_state(
             session=FakeSession(
                 candidates=tuple(candidate(number) for number in range(1, 13))
@@ -499,11 +493,102 @@ class NavigationRenderingDocumentTests(RenderingTestCase):
             batch_item_number_jump_value="12",
         )
         labels = self.labels(self.renderer.navigation_document(state, 100))
-        candidates_index = labels.index("Candidates   12 remaining / 0 hidden")
+        jump_index = labels.index("▶ Jump to Take: 12_ / 12   [Enter] Play   [Esc] Cancel")
+        self.assertEqual(labels[jump_index + 1], "  [1]   Take 1  Unknown | 1.00x | 0.01s")
+        self.assertNotIn("Candidates (12)", labels)
+        self.assertNotIn("[0] Jump to Take", "\n".join(labels))
 
-        self.assertEqual(labels[candidates_index + 2], "▶ Jump to Take: 12_ / 12")
-        self.assertEqual(labels[candidates_index + 3], "  [Enter] Play   [Esc] Cancel")
-        self.assertNotIn("  [0] Jump to Take", labels)
+    def test_waiting_row_and_hidden_counts_only_describe_completed_takes(self):
+        takes = tuple(candidate(number) for number in range(1, 13))
+        # A pending regenerated slot is still in the session but unavailable.
+        old = candidate(13)
+        snapshot = CandidateReviewSnapshot(
+            visible=takes[:-1], hidden=(takes[-1],),
+            pending_numbers=tuple(range(13, 51)), waiting_number=13,
+        )
+        state = replace(
+            render_state(
+                session=FakeSession(candidates=(*takes, old)),
+                focus_key=("candidate_end", None),
+                accepted_take_numbers=frozenset({1}),
+            ),
+            candidate_review=snapshot,
+        )
+        labels = self.labels(self.renderer.navigation_document(state, 100))
+        self.assertIn("Candidates (11)   [T] Hidden (1)", labels)
+        self.assertIn("▶ Waiting for Take 13…", labels)
+        self.assertIn("  [1] ✓ Take 1  Unknown | 1.00x | 0.01s", labels)
+        self.assertNotIn("[Home] First", "\n".join(labels))
+        self.assertNotIn("Take 12  Unknown", "\n".join(labels))
+        self.assertNotIn("Take 13  Unknown", "\n".join(labels))
+
+        state = replace(state, candidate_review=replace(snapshot, waiting_number=None))
+        labels = self.labels(self.renderer.navigation_document(state, 100))
+        self.assertNotIn("Waiting for Take", "\n".join(labels))
+        self.assertNotIn("[Home] First", "\n".join(labels))
+        self.assertIn("▶ More Takes are generating…", labels)
+
+    def test_compact_heading_drawn_once_at_top_and_when_scrolled(self):
+        takes = tuple(candidate(number) for number in range(1, 51))
+        snapshot = CandidateReviewSnapshot(visible=takes[1:], hidden=(takes[0],))
+        for rows, number in ((80, 2), (24, 43), (7, 43)):
+            with self.subTest(rows=rows, number=number):
+                screen = FakeScreen(rows=rows, columns=80)
+                state = replace(
+                    render_state(
+                        session=FakeSession(candidates=takes),
+                        focus_key=("candidate", number),
+                    ),
+                    candidate_review=snapshot,
+                )
+                self.renderer.render_navigation(screen, state, rows, screen.columns)
+                visible = self.rendered(screen)
+                self.assertEqual(visible.count("Candidates (49)"), 1)
+                self.assertEqual(visible.count("[T] Hidden (1)"), 1)
+                self.assertNotIn("[→] Hide & next", visible)
+                self.assertNotIn("[0] Jump to Take", visible)
+                self.assertTrue(any(
+                    text.startswith("▶ ") and f"Take {number} " in text
+                    for _row, _col, text, _attr in screen.drawn
+                ))
+
+                screen.drawn.clear()
+                jumping = replace(
+                    state,
+                    batch_item_number_jump_active=True,
+                    batch_item_number_jump_value="4",
+                )
+                self.renderer.render_navigation(screen, jumping, rows, screen.columns)
+                visible = self.rendered(screen)
+                self.assertEqual(visible.count("Jump to Take: 4_ / 50"), 1)
+                self.assertNotIn("Candidates (49)", visible)
+                self.assertNotIn("[T] Hidden (1)", visible)
+
+    def test_hidden_heading_drawn_once_without_candidate_heading(self):
+        takes = tuple(candidate(number) for number in range(1, 51))
+        snapshot = CandidateReviewSnapshot(
+            visible=takes[:1], hidden=takes[1:], browsing_hidden=True,
+        )
+        for rows, number in ((80, 2), (24, 43)):
+            with self.subTest(rows=rows, number=number):
+                screen = FakeScreen(rows=rows, columns=80)
+                state = replace(
+                    render_state(
+                        session=FakeSession(candidates=takes),
+                        focus_key=("candidate", number),
+                    ),
+                    candidate_review=snapshot,
+                )
+                self.renderer.render_navigation(screen, state, rows, screen.columns)
+                visible = self.rendered(screen)
+                self.assertEqual(visible.count("Hidden (49)"), 1)
+                self.assertIn("[Enter] Restore", visible)
+                self.assertIn("[Esc] Back", visible)
+                self.assertNotIn("Candidates (", visible)
+                self.assertTrue(any(
+                    text.startswith("▶ ") and f"Take {number} " in text
+                    for _row, _col, text, _attr in screen.drawn
+                ))
 
 
 class NavigationRenderingIntegrationTests(TuiAppTestCase):

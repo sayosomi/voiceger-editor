@@ -26,6 +26,7 @@ class TuiTakeAcceptanceOwner:
         session: UtteranceSession,
         number: int,
         *,
+        candidate: Any,
         item_id: str,
         emit_event: Callable[[Any], None],
         event_factory: Callable[..., Any],
@@ -33,6 +34,8 @@ class TuiTakeAcceptanceOwner:
         def work() -> None:
             try:
                 with quiet_worker_output:
+                    if not any(take is candidate for take in session.candidates):
+                        raise RuntimeError("Selected recording is no longer available")
                     saved = session.accept_take(number)
             except BaseException as exc:
                 emit_event(

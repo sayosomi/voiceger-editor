@@ -544,13 +544,6 @@ class TuiRenderer:
             background_status=state.background_status,
         )
         content_start = 2
-        for hint in candidate_review_header(state):
-            for row_text in _wrap_text(hint, max(1, width - 1)):
-                # Preserve space for the actual focused row and status.
-                if content_start >= footer.start_row - 1:
-                    break
-                safe_add(screen, content_start, 0, row_text, width, 0)
-                content_start += 1
         viewport_height = max(0, footer.start_row - content_start)
         focused_index = next(
             (
@@ -560,9 +553,33 @@ class TuiRenderer:
             ),
             0,
         )
-        start = max(0, focused_index - viewport_height // 3)
-        if start + viewport_height > len(lines):
-            start = max(0, len(lines) - viewport_height)
+
+        def viewport_start(available: int) -> int:
+            start = max(0, focused_index - available // 3)
+            return min(start, max(0, len(lines) - available))
+
+        start = viewport_start(viewport_height)
+        # Pin the heading only when the regular viewport does not contain it.
+        # Keep a single copy even after reserving the sticky row changes clipping.
+        heading = candidate_review_header(state)
+        if (
+            heading in lines
+            and viewport_height > 1
+            and (
+                state.focus_key[0] in {"candidate", "candidate_end"}
+                or state.batch_item_number_jump_active
+                or (state.candidate_review is not None and state.candidate_review.browsing_hidden)
+            )
+        ):
+            heading_index = lines.index(heading)
+            if not start <= heading_index < start + viewport_height:
+                safe_add(screen, content_start, 0, heading.text, width, 0)
+                content_start += 1
+                viewport_height -= 1
+                lines.pop(heading_index)
+                if focused_index > heading_index:
+                    focused_index -= 1
+                start = viewport_start(viewport_height)
         for offset, line in enumerate(lines[start : start + viewport_height]):
             row = content_start + offset
             focused = line.focus_owner == state.focus_key

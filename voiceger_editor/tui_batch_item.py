@@ -97,6 +97,7 @@ class TuiBatchItemController:
         self._pending_prepare_focus = None
         self.speed_edit = None
         self._number_jump.reset()
+        self._candidate_review.waiting = None
         self._candidate_review.browsing_hidden = False
         session = bindings.get_session()
         actions = bindings.actions
@@ -159,6 +160,9 @@ class TuiBatchItemController:
 
         self._pending_prepare_focus = None
         self.speed_edit = None
+        self._candidate_review.waiting = None
+        self._candidate_review.browsing_hidden = False
+        self._number_jump.reset()
         session = bindings.get_session()
         actions = bindings.actions
         if session is None:
@@ -214,6 +218,12 @@ class TuiBatchItemController:
         self.initialize_open_item_focus(bindings)
 
     def handle_key(self, key: Any, bindings: BatchItemBindings) -> None:
+        if key == "0" or (resolve_main_shortcut(key) is not None and key != "g"):
+            bindings.actions.navigation.mark_context_change()
+        if self._candidate_review.waiting is not None:
+            if key in (curses.KEY_DOWN, curses.KEY_RIGHT):
+                return
+            self._candidate_review.waiting = None
         if self.speed_edit is not None:
             self._handle_speed_edit(key, bindings)
             return
@@ -337,12 +347,7 @@ class TuiBatchItemController:
             )
         elif key == " ":
             if actions.navigation.focus_key[0] == "candidate":
-                actions.dispatch_operation_effects(
-                    actions.operations.play_take(
-                        bindings.get_session(),
-                        actions.navigation.focus_key[1],
-                    )
-                )
+                self.play_review_candidate(actions.navigation.focus_key[1], bindings)
         elif key in _ENTER_KEYS:
             if actions.navigation.focus_key == ("item_speed", None):
                 conflict = self._voice_edit_conflict(bindings)
@@ -375,13 +380,16 @@ class TuiBatchItemController:
         return replace(
             context,
             candidate_numbers=review.hidden_numbers if review.browsing_hidden else review.visible_numbers,
-            candidate_end=bool(review.hidden or review.visible),
+            candidate_end=bool(review.hidden or review.visible or review.pending_numbers),
             browsing_hidden=review.browsing_hidden,
         )
 
     def candidate_review_snapshot(self, bindings: BatchItemBindings) -> CandidateReviewSnapshot:
+        ledger = bindings.actions.operations.generation_review
         return self._candidate_review.snapshot(
             bindings.get_session(), self.batch.open_item_accepted_take_numbers,
+            pending=ledger.pending(self.batch.open_item_id),
+            blocked=ledger.blocked(self.batch.open_item_id),
         )
 
     def _stop_candidate_playback(self, bindings: BatchItemBindings) -> None:
@@ -406,6 +414,70 @@ class TuiBatchItemController:
             bindings,
         )
 
+    def play_review_candidate(self, number: int, bindings: BatchItemBindings) -> None:
+        """Bind playback to the completed recording, never an old pending slot."""
+        review = self.candidate_review_snapshot(bindings)
+        if bindings.actions.navigation.focus_key != ("candidate", number):
+            return
+        candidate = next((t for t in review.visible + review.hidden if t.number == number), None)
+        if candidate is None:
+            return
+        session = bindings.get_session()
+        self._candidate_review.remember_audition(session, candidate)
+        bindings.actions.dispatch_operation_effects(bindings.actions.operations.play_take(session, number))
+
+    def _matches_audition(self, number: int, bindings: BatchItemBindings) -> bool:
+        session = bindings.get_session()
+        live = next((t for t in self.candidate_review_snapshot(bindings).visible if t.number == number), None)
+        if live is None or not self._candidate_review.matches_audition(session, live):
+            bindings.actions.set_status(warning_status(f"Take {number} changed or is still generating; listen again first."))
+            return False
+        return True
+
+    def _advance_review(self, number: int, bindings: BatchItemBindings) -> None:
+        review = self.candidate_review_snapshot(bindings)
+        self._stop_candidate_playback(bindings)
+        following = next((n for n in sorted((*review.visible_numbers, *review.pending_numbers)) if n > number), None)
+        if following in review.visible_numbers:
+            self._focus_review_candidate(following, bindings)
+        else:
+            if following is not None:
+                self._candidate_review.waiting = (bindings.get_session(), following)
+            self._focus_review_end(bindings)
+
+    def cancel_wait(self) -> None:
+        self._candidate_review.waiting = None
+
+    def reconcile_review(self, bindings: BatchItemBindings) -> None:
+        """Apply completed readiness after operation effects, only at the wait row."""
+        if self._number_jump.active or self.speed_edit is not None:
+            return
+        waiting = self._candidate_review.waiting
+        if waiting is None:
+            review = self.candidate_review_snapshot(bindings)
+            name, number = bindings.actions.navigation.focus_key
+            if self._candidate_review.browsing_hidden and not review.hidden:
+                self._candidate_review.browsing_hidden = False
+                self._focus_review_end(bindings)
+            elif name == "candidate" and number not in (review.hidden_numbers if review.browsing_hidden else review.visible_numbers):
+                self._focus_review_end(bindings)
+            return
+        session, number = waiting
+        if session is not bindings.get_session() or bindings.actions.navigation.focus_key != ("candidate_end", None):
+            self._candidate_review.waiting = None
+            return
+        review = self.candidate_review_snapshot(bindings)
+        if number in review.pending_numbers:
+            return
+        self._candidate_review.waiting = None
+        if number in review.visible_numbers and bindings.actions.operations.generation_review.was_ready(self.batch.open_item_id, number):
+            status = bindings.get_status()
+            self._focus_review_candidate(number, bindings)
+            if status and not str(status).startswith("Playing take"):
+                bindings.actions.set_status(status)
+        elif not (review.visible or review.hidden or review.pending_numbers):
+            self._focus_review_end(bindings)
+
     def _handle_candidate_review_key(
         self, key: Any, bindings: BatchItemBindings, review: CandidateReviewSnapshot,
     ) -> bool:
@@ -413,48 +485,40 @@ class TuiBatchItemController:
         session = bindings.get_session()
         name, number = actions.navigation.focus_key
         accepted = self.batch.open_item_accepted_take_numbers
-        if session is None or not (review.visible or review.hidden):
+        if session is None or not (review.visible or review.hidden or review.pending_numbers):
             return False
         if key == curses.KEY_RIGHT and name == "candidate" and number is not None:
             if number in accepted:
                 actions.set_status(info_status(f"Take {number} is accepted and cannot be hidden."))
                 return True
-            conflict = self._item_mutation_conflict(bindings, action="hiding Takes")
-            if conflict is not None:
-                actions.set_status(conflict)
+            if actions.operations.worker_operation == "prepare" and actions.operations.owns_item(self.batch.open_item_id):
+                actions.set_status(warning_status("Takes are unavailable during pronunciation preparation."))
+                return True
+            if actions.operations.saving_take == (self.batch.open_item_id, number):
+                actions.set_status(warning_status(f"Take {number} is being saved and cannot be hidden."))
+                return True
+            if not self._matches_audition(number, bindings):
                 return True
             if self._candidate_review.hide(session, number, accepted):
-                self._stop_candidate_playback(bindings)
-                following = next((n for n in review.visible_numbers if n > number), None)
-                if following is None:
-                    self._focus_review_end(bindings)
-                else:
-                    self._focus_review_candidate(following, bindings)
+                self._advance_review(number, bindings)
+                actions.set_status(info_status(f"Take {number} hidden. [U] Undo"))
             return True
-        if key == curses.KEY_DOWN and name == "candidate" and review.visible_numbers and number == review.visible_numbers[-1]:
-            self._stop_candidate_playback(bindings)
-            self._focus_review_end(bindings)
+        if key == curses.KEY_DOWN and name == "candidate" and number in review.visible_numbers:
+            self._advance_review(number, bindings)
             return True
         if key == curses.KEY_HOME and name in {"candidate", "candidate_end"}:
             if review.visible:
                 self._focus_review_candidate(review.visible_numbers[0], bindings)
             return True
         if key in ("u", "U"):
-            restored = self._candidate_review.restore(session, accepted)
+            restored = self._candidate_review.restore(session, accepted, blocked=actions.operations.generation_review.blocked(self.batch.open_item_id))
             if restored is not None:
                 self._focus_review_candidate(restored, bindings)
             return True
         if key in ("t", "T"):
             if review.hidden:
-                # Hidden audition is tied to the exact live candidate identity,
-                # whereas regeneration for this owner can replace that identity
-                # and emit automatic slot-number playback. Keep the recovery
-                # context stable for its lifetime, just as when hiding a Take.
-                conflict = self._item_mutation_conflict(
-                    bindings, action="browsing Hidden Takes",
-                )
-                if conflict is not None:
-                    actions.set_status(conflict)
+                if actions.operations.worker_operation == "prepare" and actions.operations.owns_item(self.batch.open_item_id):
+                    actions.set_status(warning_status("Takes are unavailable during pronunciation preparation."))
                     return True
                 self._candidate_review.return_focus = actions.navigation.focus_key
                 self._candidate_review.browsing_hidden = True
@@ -486,6 +550,7 @@ class TuiBatchItemController:
         elif key in _ENTER_KEYS and name == "candidate" and number in context.candidate_numbers:
             restored = self._candidate_review.restore(
                 bindings.get_session(), self.batch.open_item_accepted_take_numbers, number,
+                blocked=actions.operations.generation_review.blocked(self.batch.open_item_id),
             )
             if restored is not None:
                 self._candidate_review.browsing_hidden = False
@@ -663,11 +728,12 @@ class TuiBatchItemController:
                         item_id=self.batch.open_item_id,
                     )
                 )
+                if action.number in actions.operations.generation_review.pending(item_id):
+                    self._candidate_review.waiting = (session, action.number)
+                    self._focus_review_end(bindings)
             elif isinstance(action, PlayCandidate):
                 actions.operations.current_take = action.number
-                actions.dispatch_operation_effects(
-                    actions.operations.play_take(session, action.number)
-                )
+                self.play_review_candidate(action.number, bindings)
             elif isinstance(action, OpenDictionary):
                 actions.dispatch_editor_intents(
                     actions.dictionary_controller.open_menu()
@@ -949,6 +1015,8 @@ class TuiBatchItemController:
             actions.set_status(info_status(
                 f"Take {number} is already accepted; no new file was saved."
             ))
+            return
+        if not self._matches_audition(number, bindings):
             return
         effects = actions.operations.accept_take(
             session,

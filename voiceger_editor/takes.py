@@ -154,7 +154,7 @@ class TakeBatch:
     def candidates(self) -> tuple[TakeCandidate, ...]:
         """Return completed candidates in take-number order."""
 
-        return tuple(self._candidates[number] for number in sorted(self._candidates))
+        return tuple(sorted(tuple(self._candidates.values()), key=lambda take: take.number))
 
     @property
     def style_name(self) -> str:

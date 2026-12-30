@@ -290,9 +290,17 @@ normal number jump or accepted while hidden. The end row is safe even when all
 Takes are hidden; Undo and Hidden remain available. Exclusion is temporary per
 Caption and does not save or delete any audio. Clearing or invalidating Takes
 also clears the exclusion history. A regenerated replacement is visible.
-While the current Caption is being regenerated, the ordinary candidate list
-remains available for audition; wait until its generation finishes to enter Hidden.
-Generation of a different Caption does not prevent Hidden audition.
+The compact `Candidates (N)` heading counts completed, visible Takes.
+The `[T] Hidden (N)` count appears only when there are exclusions; see `?` Help
+for the full shortcuts.
+
+You can review completed Takes during individual or batch generation, including
+the Caption currently generating. During regeneration, a replacement is only
+available for review after its new audio is ready, and inherits no exclusion.
+When Right or Down reaches the next unfinished Take, the focused
+`Waiting for Take N…` row automatically plays it once when it is ready.
+Move away, open Hidden, or enter a Take number to cancel the automatic playback.
+New Takes otherwise appear without interrupting your review.
 
 Regenerating one unaccepted Take leaves the other candidates unchanged. Pressing
 `r` on an accepted Take does not regenerate it, replace its WAV, or remove its
@@ -301,15 +309,16 @@ acceptance marker. BATCH LIST generation also skips accepted Take slots.
 ## Accept a Take
 
 Focus a Take and press Enter. Repeat for any other Takes you want to accept.
-You can save one Take at a time while another Caption is generating. During
-batch generation, you can save Takes from completed Captions and Captions
-outside the batch. For a Caption still waiting or generating, wait until its
-generation finishes.
+You can save one completed Take at a time even while the same Caption is
+generating, individually or in a batch. Saving does not interrupt generation or
+prevent you from reviewing other completed Takes. A Take being saved cannot be
+hidden or replaced; if saving fails, retry with Enter. Saved files remain when
+generation is cancelled.
 
 Each newly accepted Take is saved independently in the configured audio format
 (WAV or FLAC, or MP3 when ffmpeg is available).
 
-Every accepted candidate shows `✓`. The corresponding Batch List Caption
+After a successful save, the accepted candidate shows `✓`. The corresponding Batch List Caption
 shows `[✓]` for one accepted Take, `[✓2]` for two, and so on.
 
 Pressing Enter on an already accepted Take does not create another output file.
