@@ -144,9 +144,11 @@ See [User Documentation](docs/en/README.md) for the full index.
 
 ## Community Projects
 
-- [voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — An independent browser UI developed by [NengaKisaragi](https://github.com/NengaKisaragi) that bundles Voiceger Editor. It lets you generate multiple takes, compare them by listening, and save your favorite.
+[voiceger-editor-ui](https://github.com/NengaKisaragi/voiceger-editor-ui) — A browser UI developed by [NengaKisaragi](https://github.com/NengaKisaragi). It comes with a cute, laid-back Zundamon flipbook animation!
 
-Thank you for creating this wonderful community project! See its README for usage and supported environments.
+Voiceger Editor also includes a Web UI, but it is a small extra intended for mobile use. If you want to use a GUI on your PC, give this one a try too!
+
+It is also used in Nenga's fully voiced PC game, [Zunding Saga (ずんでぃんぐ・さ〜が！)](https://booth.pm/ja/items/9491583).
 
 ## Development
 
