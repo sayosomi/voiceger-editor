@@ -284,6 +284,7 @@ class TuiApp:
     def _handle_key(self, key: Any) -> None:
         interrupt = self._interrupt_controller.handle_key(key, self._operations)
         if interrupt.handled:
+            self._batch_item_controller.cancel_wait()
             self._dispatch_operation_effects(interrupt.effects)
             if interrupt.quit_requested:
                 self._activate_quit()
@@ -638,6 +639,11 @@ class TuiApp:
             batch=self._batch.batch,
         )
         self._dispatch_operation_effects(effects)
+        if (self._batch.in_item and not self._help_controller.active
+            and not self._dictionary_controller.active
+            and self._editor_controller.editor is None
+            and not self._output_path_controller.active):
+            self._batch_item_controller.reconcile_review(self._batch_item_bindings)
         self._dispatch_editor_intents(
             self._dictionary_controller.pending_accent_commit(
                 operation_busy=self._operations.busy
@@ -659,9 +665,7 @@ class TuiApp:
                     )
                 )
             elif isinstance(effect, PlayTakeEffect):
-                self._dispatch_operation_effects(
-                    self._operations.play_take(self.session, effect.number)
-                )
+                self._batch_item_controller.play_review_candidate(effect.number, self._batch_item_bindings)
             elif isinstance(effect, PlayPreviewEffect):
                 self._dispatch_operation_effects(
                     self._operations.play_preview(

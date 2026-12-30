@@ -20,8 +20,8 @@
       "path": "voiceger_editor/tui_operations.py",
       "symbol": "TuiOperations",
       "metric": "class_methods",
-      "reviewed_max": 50,
-      "justification": "The shared operation-lifecycle facade remains the composition point for focused playback, conflict, acceptance, and worker-event owners; new responsibilities must stay in focused owners and this baseline may not silently grow.",
+      "reviewed_max": 51,
+      "justification": "The shared operation facade exposes one additional read-only saving-Take identity property from its existing deferred worker (#352); no additional worker lifecycle ownership is introduced. Other responsibilities remain in focused owners.",
       "follow_up_issue": null
     }
   ]

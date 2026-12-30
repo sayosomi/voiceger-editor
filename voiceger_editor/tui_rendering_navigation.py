@@ -46,33 +46,26 @@ def _candidate_lines(
 
 
 
-def candidate_review_header(state: TuiRenderState) -> tuple[str, ...]:
-    """Keep audition counts/actions visible even in a long scrolled Take list."""
+def candidate_review_header(state: TuiRenderState) -> NavigationLine | None:
+    """Build the single heading for the in-list or scrolled Candidates view."""
     review = state.candidate_review
-    if review is None or (
-        not review.browsing_hidden and state.focus_key[0] not in {"candidate", "candidate_end"}
-        and not state.batch_item_number_jump_active
-    ):
-        return ()
-    if review.browsing_hidden:
-        header = (
-            f"Hidden Takes: {len(review.hidden)} hidden",
-            "[Enter] Restore   [Esc] Back   [↑/↓] Listen",
-        )
-    else:
-        header = (
-            f"Candidates: {len(review.visible)} remaining / {len(review.hidden)} hidden",
-            "[→] Hide & next   [Home] First" +
-            ("   [U] Undo   [T] Hidden" if review.hidden else ""),
-        )
+    if state.session is None:
+        return None
+    visible = review.visible if review is not None else tuple(state.session.candidates)
+    hidden = review.hidden if review is not None else ()
     if state.batch_item_number_jump_active:
-        return header + (
-            f"Jump to Take: {state.batch_item_number_jump_value}_ / {review.maximum_number}"
-            "   [Enter] Play   [Esc] Cancel",
+        maximum = max((take.number for take in visible + hidden), default=0)
+        label = (
+            f"▶ Jump to Take: {state.batch_item_number_jump_value}_ / {maximum}"
+            "   [Enter] Play   [Esc] Cancel"
         )
-    if review.maximum_number >= 10:
-        return header + ("[0] Jump to Take",)
-    return header
+    elif review is not None and review.browsing_hidden:
+        label = f"Hidden ({len(hidden)})   [Enter] Restore   [Esc] Back"
+    else:
+        label = f"Candidates ({len(visible)})"
+        if hidden:
+            label += f"   [T] Hidden ({len(hidden)})"
+    return NavigationLine(label, None)
 
 
 def _candidate_document(state: TuiRenderState, row_limit: int) -> list[NavigationLine]:
@@ -86,15 +79,13 @@ def _candidate_document(state: TuiRenderState, row_limit: int) -> list[Navigatio
         marker = "▶ " if key == state.focus_key else "  "
         lines.append(NavigationLine(marker + label, key, key))
 
+    heading = candidate_review_header(state)
+    if heading is None:
+        return lines
+    lines.append(heading)
+
     review = state.candidate_review
     if review is not None and review.browsing_hidden:
-        plain(f"Hidden Takes   {len(review.hidden)} hidden")
-        plain("  [↑/↓] Listen   [Space] Replay")
-        plain("  [Enter] Restore   [Esc] Back")
-        if state.batch_item_number_jump_active:
-            plain(f"▶ Jump to Take: {state.batch_item_number_jump_value}_ / {review.maximum_number}")
-        elif review.maximum_number >= 10:
-            plain("  [0] Jump to Take")
         if not review.hidden:
             action(("candidate_end", None), "No hidden Takes. [Esc] Back")
         for candidate in review.hidden:
@@ -104,29 +95,14 @@ def _candidate_document(state: TuiRenderState, row_limit: int) -> list[Navigatio
             ))
         return lines
 
-    session = state.session
-    if session is None:
-        return lines
-    candidates = review.visible if review is not None else tuple(session.candidates)
+    candidates = review.visible if review is not None else tuple(state.session.candidates)
     hidden_count = len(review.hidden) if review is not None else 0
-    maximum_number = max((take.number for take in session.candidates), default=0)
-    if not candidates and not hidden_count:
-        plain("Candidates   No candidates yet.")
-    else:
-        plain(f"Candidates   {len(candidates)} remaining / {hidden_count} hidden")
-        plain("  [→] Hide & next   [Home] First")
-        if hidden_count:
-            plain("  [U] Undo   [T] Hidden")
-        if maximum_number >= 10:
-            if state.batch_item_number_jump_active:
-                plain(
-                    "▶ Jump to Take: "
-                    f"{state.batch_item_number_jump_value}_ / {maximum_number}"
-                )
-                plain("  [Enter] Play   [Esc] Cancel")
-            else:
-                plain("  [0] Jump to Take")
-            plain()
+    maximum_number = (
+        review.maximum_number if review is not None
+        else max((take.number for take in candidates), default=0)
+    )
+    pending = review.pending_numbers if review is not None else ()
+    waiting = review.waiting_number if review is not None else None
     for candidate in candidates:
         lines.extend(_candidate_lines(
             candidate, total=maximum_number,
@@ -134,12 +110,16 @@ def _candidate_document(state: TuiRenderState, row_limit: int) -> list[Navigatio
             focused=state.focus_key == ("candidate", candidate.number),
             row_limit=row_limit,
         ))
-    if candidates or hidden_count:
+    if waiting is not None:
+        action(("candidate_end", None), f"Waiting for Take {waiting}…")
+    elif candidates or hidden_count or pending:
         action(
             ("candidate_end", None),
+            "More Takes are generating…" if pending else
             "End of Takes. [Home] First" if candidates else
             "No remaining Takes. [U] Undo / [T] Hidden",
         )
+    if candidates or hidden_count or pending or waiting is not None:
         plain()
     return lines
 

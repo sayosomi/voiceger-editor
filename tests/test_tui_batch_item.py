@@ -51,6 +51,9 @@ class TuiBatchItemControllerTests(unittest.TestCase):
         )
         navigation = TuiNavigation()
         operations = Mock()
+        from voiceger_editor.tui_generation_review import GenerationReviewLedger
+        operations.generation_review = GenerationReviewLedger()
+        operations.saving_take = None
         operations.busy = False
         operations.worker_operation = None
         operations.current_take = None
@@ -334,6 +337,7 @@ class TuiBatchItemControllerTests(unittest.TestCase):
     def test_acceptance_starts_operation_for_stable_item_without_marking_early(self):
         subject, batch, bindings, _state = self.make_subject()
         target = batch.batch.items[0]
+        target.session.candidates = [SimpleNamespace(number=2)]
         effects = (UpdateStatusEffect("Saving Take 2…"),)
         bindings.actions.operations.accept_take.return_value = effects
 

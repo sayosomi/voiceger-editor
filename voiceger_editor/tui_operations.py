@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable
 from .caption_batch import CaptionBatch
 from .session import UtteranceSession
 from .settings import Settings
+from .tui_generation_review import GenerationReviewLedger
 from .tui_operation_acceptance import TuiTakeAcceptanceOwner
 from .tui_operation_contracts import (
     BackgroundOperationProgress,
@@ -118,6 +119,7 @@ class TuiOperations:
         self.worker: Thread | None = None
         self._caption_work: _CaptionWork | None = None
         self._finished_batch_items: set[str] = set()
+        self.generation_review = GenerationReviewLedger()
         self.worker_operation: str | None = None
         self.worker_target: int | None = None
         self.worker_error: BaseException | None = None
@@ -203,6 +205,12 @@ class TuiOperations:
             ),)
 
         plan = tuple(plan_rows)
+        self.generation_review.begin()
+        for item, total, numbers, _ in plan:
+            self.generation_review.start(
+                item.item_id, numbers,
+                shrinking=(c.number for c in item.session.candidates if c.number > total),
+            )
         overall_total = sum(len(numbers) for _, _, numbers, _ in plan)
         first_take_total = plan[0][1]
 
@@ -279,6 +287,8 @@ class TuiOperations:
                 UpdateStatusEffect(error_status(f"Could not start take generation: {exc}")),
             )
         self.current_take = None
+        self.generation_review.begin()
+        self.generation_review.start(item_id, range(1, take_count + 1))
         return self.run_worker(
             lambda: values,
             f"Generating 1/{take_count}",
@@ -309,6 +319,8 @@ class TuiOperations:
             ),)
         self.stop_playback()
         self.current_take = number
+        self.generation_review.begin()
+        self.generation_review.start(item_id, (number,))
         return self.run_worker(
             lambda: (session.regenerate_take(number),),
             f"Regenerating take {number}…",
@@ -360,18 +372,29 @@ class TuiOperations:
             return (UpdateStatusEffect(
                 "All Takes are accepted; nothing to regenerate."
             ),)
+        # The requested resize target is the worker's explicit target, not
+        # the previous candidate count. Match TakeBatch's plan for both
+        # protected and unprotected regeneration, including newly grown slots
+        # and excess old recordings retained only until a successful shrink.
+        numbers = tuple(
+            number for number in range(1, take_count + 1)
+            if number not in protected_numbers
+        )
+        shrinking = tuple(
+            candidate.number for candidate in session.candidates
+            if candidate.number > take_count
+        )
         try:
-            values = (
-                session.regenerate_all_takes(
-                    take_count=take_count, protected_numbers=protected_numbers
-                )
-                if protected_numbers else session.regenerate_all_takes()
+            values = session.regenerate_all_takes(
+                take_count=take_count, protected_numbers=protected_numbers,
             )
         except Exception as exc:
             return (
                 UpdateStatusEffect(error_status(f"Could not regenerate all takes: {exc}")),
             )
-        operation_total = remaining if protected_numbers else take_count
+        operation_total = len(numbers)
+        self.generation_review.begin()
+        self.generation_review.start(item_id, numbers, shrinking=shrinking)
         return self.run_worker(
             lambda: values,
             f"Regenerating 1/{operation_total}",
@@ -932,7 +955,8 @@ class TuiOperations:
             self._caption_work = None
             if self.worker_operation == "accept":
                 self._finish_deferred_operation(event.error)
-            if event.error is None:
+            if (event.error is None and self.playback_process is None
+                and self.current_take == event.number):
                 self.current_take = None
             effects.extend(self._acceptance.completion_effects(event))
             return True
@@ -963,6 +987,7 @@ class TuiOperations:
             )
             return True
         if isinstance(event, BatchCandidateReadyEvent):
+            self.generation_review.ready(event.item_id, event.take_number)
             self.operation_completed = event.overall_completed
             self._batch_progress_item_id = event.item_id
             self._batch_progress_caption_number = event.caption_number
@@ -986,6 +1011,7 @@ class TuiOperations:
                     )
                 )
             if event.item_finished or event.take_number == event.take_total:
+                self.generation_review.finish(event.item_id)
                 self._finished_batch_items.add(event.item_id)
                 effects.append(
                     GenerationOutcomeEffect(event.item_id, "completed")
@@ -1057,6 +1083,7 @@ class TuiOperations:
 
         if kind == "candidate":
             operation = self.worker_operation
+            self.generation_review.ready(self._worker_item_id, value.number)
             self.operation_completed += 1
             status = generation_candidate_status(
                 operation, self.operation_completed, self.operation_total, value.number
@@ -1083,6 +1110,7 @@ class TuiOperations:
                     generation_visible
                     and value.number == self.worker_target
                     and self.current_take == value.number
+                    and navigation_revision == self.operation_focus_revision
                 ):
                     effects.append(PlayTakeEffect(value.number))
             elif operation == "regenerate_all":
@@ -1092,7 +1120,8 @@ class TuiOperations:
                         item_id=self._worker_item_id,
                     )
                 )
-                if generation_visible and value.number == self.current_take:
+                if (generation_visible and value.number == self.current_take
+                    and navigation_revision == self.operation_focus_revision):
                     effects.append(PlayTakeEffect(value.number))
             return
 
@@ -1108,6 +1137,7 @@ class TuiOperations:
             if (
                 self.worker_operation == "initial"
                 and not self.cancellation_requested
+                and self.operation_completed == 0
             ):
                 discard_initial_candidates()
             if (
@@ -1176,6 +1206,7 @@ class TuiOperations:
         self._worker_item_id = None
         self._owned_item_ids = frozenset()
         self._finished_batch_items.clear()
+        self.generation_review.clear()
         self._active_operation_id = None
         self._batch_progress_item_id = None
         self._batch_progress_caption_number = None
@@ -1257,6 +1288,13 @@ class TuiOperations:
             self.operation_completed = 0
             self.operation_total = 1
 
+    @property
+    def saving_take(self) -> tuple[str | None, int | None] | None:
+        work = self._caption_work
+        if work is not None and work.operation == "accept":
+            return work.item_id, work.number
+        return None
+
     def accept_take(
         self,
         session: UtteranceSession | None,
@@ -1270,13 +1308,22 @@ class TuiOperations:
         conflict = self.resource_conflict_status(
             f"Save Take {number}", independent_item_id=item_id,
         )
-        if conflict is not None:
+        if number in self.generation_review.blocked(item_id):
+            return (UpdateStatusEffect(f"Save Take {number} is unavailable while it is generating."),)
+        if conflict is not None and not (
+            self.generation_slot_busy and self._caption_work is None
+            and self.generation_review.owns(item_id)
+        ):
             return (UpdateStatusEffect(conflict),)
+        candidate = next((c for c in session.candidates if c.number == number), None)
+        if candidate is None:
+            return (UpdateStatusEffect(f"Save Take {number} is unavailable until it is generated."),)
 
         self.stop_playback()
         work = self._acceptance.make_work(
             session,
             number,
+            candidate=candidate,
             item_id=item_id,
             emit_event=self.events.put,
             event_factory=TakeAcceptanceCompletedEvent,
