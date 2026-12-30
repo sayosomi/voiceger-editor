@@ -37,8 +37,7 @@ On `BATCH LIST`, Space toggles whether the focused Caption is selected for
 outer batch generation. Left / Right on `Takes` changes the batch default Take
 count. Open a Caption to use its visible Batch Item actions, including Caption
 deletion. `Generate selected` is the entry point for the sequential multi-Caption
-generation workflow; the scheduling behavior is implemented separately from the
-navigation layer.
+generation workflow. Open the generating Caption to review and save its completed Takes while the remaining Takes continue generating. Esc returns to BATCH LIST without stopping generation.
 
 `Add captions` accepts multiple lines at once. Paste a multiline block directly,
 or press Ctrl+N to insert a line break manually. Enter finishes text editing;
@@ -382,6 +381,13 @@ Explicitly clearing candidates or deleting a Caption also removes its temporary 
 | Left / Right on `BATCH ITEM n/m` | Previous / next Batch Item |
 | `1`–`9` | Focus and play the matching Take |
 | `0` | With 10+ Takes, enter an arbitrary Take number |
+| Right Arrow on a candidate | Hide an unaccepted Take and advance |
+| Left Arrow on Candidates / `u` | Undo the most recent exclusion and replay the restored Take |
+| Up / Down on Candidates | Keep the Take and audition the previous / next visible Take |
+| Home on Candidates | Listen from the first visible Take |
+| `t` | Browse Hidden Takes; Enter restores the focused Take, Esc returns |
+| Space on a candidate | Replay the focused Take |
+| Enter on a candidate | Accept and save the completed Take |
 | `f` | Edit Output path |
 | `e` | Caption |
 | `b` | Build pronunciation |

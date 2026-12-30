@@ -8,7 +8,7 @@ Voiceger をインストールします。
 
 インストール手順は [Voiceger 公式リポジトリ](https://github.com/zunzun999/voiceger_v2)を参照してください。
 
-Voiceger Editor v0.3.0 は Python 3.9 に対応しています。動作確認済みの Voiceger revision や対応OSについては [互換性](compatibility.md) を参照してください。
+Voiceger Editor v0.4.0 は Python 3.9 に対応しています。動作確認済みの Voiceger revision や対応OSについては [互換性](compatibility.md) を参照してください。
 
 ## 2. Python 環境の設定
 
