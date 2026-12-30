@@ -30,7 +30,7 @@ Voiceger本体、モデル、参照音声は含まれていません。Voiceger�
 ### 音声生成・Take管理
 
 - [同じ文章から複数のTakeを生成](docs/ja/tui.md#5-take-を生成)
-- [Takeを再生して聴き比べ、気に入ったTakeを採用](docs/ja/tui.md#6-take-を再生)
+- [TUIで生成済みのTakeを聴き比べ、非表示・復元し、生成中でも採用・保存](docs/ja/tui.md#6-take-を再生)
 - [BATCH LISTで複数のCaptionをまとめて管理・生成](docs/ja/batch-list.md)
 - [CaptionごとにStyleやSpeedを調整](docs/ja/batch-item.md#styleとspeedを変更する)
 - [バッチファイルに発音情報や生成設定を保存・読み込み](docs/ja/batch-list.md#バッチファイルを保存する)
@@ -55,7 +55,7 @@ Voiceger本体、モデル、参照音声は含まれていません。Voiceger�
 
 [Voiceger公式リポジトリ](https://github.com/zunzun999/voiceger_v2)
 
-Voiceger Editor v0.3.0は、Python 3.9と次のVoiceger revisionを対象に動作確認しています。
+Voiceger Editor v0.4.0は、Python 3.9と次のVoiceger revisionを対象に動作確認しています。
 
 ```text
 f77c1172baf1f490bb962f2d2acd01c852ef3464
@@ -187,7 +187,7 @@ Voiceger EditorにもWeb UIは付いていますが、モバイルからの利�
 
 ## 対応環境・制限事項
 
-Voiceger Editor v0.3.0はPython 3.9での動作を対象としています。
+Voiceger Editor v0.4.0はPython 3.9での動作を対象としています。
 
 日本語、英語、日本語と英語が混在する文章に対応しています。
 

@@ -1,18 +1,18 @@
 # Compatibility
 
-This page describes the supported Voiceger Editor v0.3.0 compatibility scope.
+This page describes the supported Voiceger Editor v0.4.0 compatibility scope.
 
 Something outside this scope may still work, but it is not guaranteed.
 
 ## Version stability
 
-0.1.0 was the initial public release. This guide covers the TUI, Web UI, and HTTP API in Voiceger Editor v0.3.0. See the release notes for changes between versions.
+0.1.0 was the initial public release. This guide covers the TUI, Web UI, and HTTP API in Voiceger Editor v0.4.0. See the release notes for changes between versions.
 
 Before 1.0, user-facing interfaces may still change as the project gains real-world usage. This includes TUI behavior, settings and dictionary formats, and Voiceger Editor API extensions. Breaking changes will be documented in release notes.
 
 ## Voiceger
 
-Voiceger Editor v0.3.0 is tested with:
+Voiceger Editor v0.4.0 is tested with:
 
 ```text
 f77c1172baf1f490bb962f2d2acd01c852ef3464
@@ -32,7 +32,7 @@ A different revision normally produces a warning rather than an automatic failur
 
 ## Python
 
-Voiceger Editor v0.3.0 supports:
+Voiceger Editor v0.4.0 supports:
 
 ```text
 Python 3.9
@@ -42,7 +42,7 @@ It is intended to run inside Voiceger's Python environment.
 
 ## Windows
 
-The v0.3.0 package and TUI startup boundary are automatically verified on GitHub-hosted Windows with Python 3.9.
+The v0.4.0 package and TUI startup boundary are automatically verified on GitHub-hosted Windows with Python 3.9.
 
 The Windows CI verifies:
 
@@ -56,7 +56,7 @@ TUI playback on Windows requires `ffplay.exe` in `PATH`.
 
 This automated verification does not run a real Voiceger synthesis, an interactive keyboard TUI session, or LAB alignment on Windows.
 
-LAB output is not part of the verified v0.3.0 Windows support boundary. See [LAB Output](lab-output.md).
+LAB output is not part of the verified v0.4.0 Windows support boundary. See [LAB Output](lab-output.md).
 
 ## Web UI Platform Compatibility
 
@@ -114,7 +114,7 @@ Mixed example:
 
 ### Other languages
 
-Other Voiceger language modes are not part of the Voiceger Editor v0.3.0 compatibility guarantee.
+Other Voiceger language modes are not part of the Voiceger Editor v0.4.0 compatibility guarantee.
 
 ## Styles
 
@@ -213,7 +213,7 @@ Japanese alignment uses Julius.
 
 English alignment uses PocketSphinx 5.1.1.
 
-Windows LAB is not verified for v0.3.0.
+Windows LAB is not verified for v0.4.0.
 
 LAB sidecars belong to the accepted-Take workflow. They are not returned by the HTTP `/synthesis` endpoint.
 

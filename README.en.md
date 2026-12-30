@@ -6,7 +6,7 @@ Voiceger Editor is a pronunciation and speech synthesis editor for [Voiceger](ht
 
 It provides a keyboard-first terminal interface (TUI) and a browser-based Web UI. The Web server runs on a computer with Voiceger installed and can be accessed from other PCs and mobile devices through Tailscale.
 
-You can edit Japanese pronunciation and pitch accent, English ARPAbet phonemes and stress, generate and compare multiple Takes, and save your preferred audio. Japanese, English, and mixed Japanese-English text are supported.
+You can edit Japanese pronunciation and pitch accent, English ARPAbet phonemes and stress, generate and compare multiple Takes, and save your preferred audio. Japanese, English, and mixed Japanese-English text are supported. In the TUI, completed Takes can be auditioned, hidden, restored, and accepted while the remaining Takes are still generating.
 
 Voiceger, its models, and reference audio are not included and must be installed separately.
 
@@ -37,7 +37,7 @@ $env:VOICEGER_ROOT = "$HOME\voiceger_v2"
 & "$env:VOICEGER_ROOT\.venv\Scripts\Activate.ps1"
 ```
 
-Voiceger Editor v0.3.0 is tested with Voiceger revision:
+Voiceger Editor v0.4.0 is tested with Voiceger revision:
 
 ```text
 f77c1172baf1f490bb962f2d2acd01c852ef3464
@@ -94,7 +94,7 @@ The supported speech scope is:
 - English;
 - Japanese with English sections.
 
-0.1.0 was the initial public release. This documentation describes Voiceger Editor v0.3.0. Interfaces may still change before 1.0.
+0.1.0 was the initial public release. This documentation describes Voiceger Editor v0.4.0. Interfaces may still change before 1.0.
 
 See [Compatibility](docs/en/compatibility.md) for details.
 

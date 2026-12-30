@@ -97,6 +97,8 @@ BATCH LIST · 2/3 selected · 4 takes · Accepted 0/3
 
 画面下部には、現在のCaption、Take番号、全体の進捗が表示されます。
 
+生成中のCaptionを開いて、完成したTakeから聴き比べ・非表示・復元・採用（保存）を始められます。残りのTakeの生成は続きます。EscでBATCH LISTに戻っても生成は継続します。詳しい操作は[Takeの再生・採用](tui.md#6-take-を再生)を参照してください。
+
 ![一括生成中の進捗を表示したBATCH LIST](images/batch-list/03-generating.png)
 
 生成を中止する場合は `Ctrl+C` を押します。
