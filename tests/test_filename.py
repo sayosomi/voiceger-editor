@@ -14,6 +14,16 @@ from voiceger_editor.filename import (
 class FileNameTests(unittest.TestCase):
     timestamp = datetime(2026, 10, 7, 19, 45, 23)
 
+    def test_output_normalizes_template_style_and_caption_to_nfc_after_sanitizing(self):
+        self.assertEqual(
+            build_output_filename(
+                filename_template="す\u3099んた\u3099もん_{style}_{caption}",
+                style="ハ\u309aワー",
+                text="か/\u3099んは\u3099る①",
+            ),
+            "ずんだもん_パワー_がんばる①.wav",
+        )
+
     def test_default_template_includes_style_at_minute_resolution(self):
         self.assertEqual(DEFAULT_FILENAME_TEMPLATE, "{YYYYMMDDHHmm}_{style}_{caption}")
         self.assertEqual(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 import re
 from typing import Optional
+import unicodedata
 
 
 _INVALID_FILENAME_CHARS = re.compile(r'[\x00-\x1f"*/:<>?\\|\x7f]')
@@ -154,7 +155,7 @@ def render_output_basename(
         raise FilenameTemplateError(
             "filename template renders an empty basename after sanitization"
         )
-    return sanitized
+    return unicodedata.normalize("NFC", sanitized)
 
 
 def build_output_filename(
